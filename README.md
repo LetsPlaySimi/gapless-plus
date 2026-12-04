@@ -1,3 +1,33 @@
+# Gapless+
+
+Gapless+ is a fork of [Gapless](https://github.com/neithern/g4music) (GPL-3.0-or-later) with a
+Spotify-style library layout and server sync. All original credit goes to the Gapless authors.
+
+## What is new
+
+- **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
+  - search icon that expands into a search bar (Esc closes it)
+  - **+** button to create a playlist (saved as an `.m3u` in your music folder)
+  - **Downloaded** filter: only playlists whose songs are all local files
+  - hide button; a show button then appears in the main header
+- **Server sync over SSH / SFTP / FTP** (main menu: *Server Settings…* and *Sync with Server*):
+  - default local folder is `/home/$USER/music`, changeable in Server Settings
+  - after connecting, both folders are compared; new local files (music and playlists) are offered
+    for upload, then new server files for download. Each time choose **Transfer All**,
+    **Skip**, or tick files and **Transfer Selected**
+  - transport uses GIO/GVfs, so install `gvfs-backends` (on most GNOME systems it already is).
+    Passwords are asked at connect time and never stored; SSH keys and the agent work.
+
+Only *new* files are synced (present on one side, missing on the other); nothing is overwritten or deleted.
+
+## Build
+
+    sudo apt install valac meson libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
+         libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev gvfs-backends
+    meson setup build && ninja -C build && sudo ninja -C build install
+
+---
+
 <img align="left" alt="Project logo" src="data/icons/hicolor/scalable/apps/app.svg" />
 
 # Gapless

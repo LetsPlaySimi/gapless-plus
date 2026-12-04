@@ -29,6 +29,9 @@ namespace G4 {
     public const string ACTION_SEARCH = "search";
     public const string ACTION_SELECT = "select";
     public const string ACTION_TOGGLE_SEARCH = "toggle-search";
+    public const string ACTION_TOGGLE_PLAYLISTS = "toggle-playlists";
+    public const string ACTION_SYNC = "sync";
+    public const string ACTION_SERVER = "server-settings";
 
     struct ActionShortKey {
         public unowned string name;

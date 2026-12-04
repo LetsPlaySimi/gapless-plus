@@ -250,7 +250,8 @@ namespace G4 {
         public string music_folder {
             get {
                 if (_music_folder.length == 0) {
-                    var path = ((string?) Environment.get_user_special_dir (UserDirectory.MUSIC)) ?? "Music";
+                    var path = default_music_dir ();
+                    DirUtils.create_with_parents (path, 0755);
                     _music_folder = File.new_build_filename (path).get_uri ();
                 }
                 return _music_folder;
@@ -272,7 +273,7 @@ namespace G4 {
 
         public string name {
             get {
-                return _("Gapless");
+                return _("Gapless+");
             }
         }
 

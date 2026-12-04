@@ -31,6 +31,8 @@ namespace G4 {
         [GtkChild]
         public unowned Gtk.Label indicator;
         [GtkChild]
+        public unowned Gtk.Button sidebar_btn;
+        [GtkChild]
         private unowned Gtk.MenuButton sort_btn;
         [GtkChild]
         private unowned Gtk.ToggleButton search_btn;
@@ -721,9 +723,14 @@ namespace G4 {
         var layout = switcher.get_layout_manager () as Gtk.BoxLayout;
         layout?.set_spacing (4);
         switcher.remove_css_class ("linked");
+        var index = 0;
         for (var child = switcher.get_first_child (); child != null; child = child?.get_next_sibling ()) {
             child?.add_css_class ("flat");
             ((!)child).width_request = 48;
+            //  Playlists live in the left sidebar now: hide their tab (page order: Playing, Artists, Albums, Playlists)
+            if (index == 3)
+                ((!)child).visible = false;
+            index++;
         }
     }
 

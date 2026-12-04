@@ -19,6 +19,30 @@
       <default>true</default>
       <summary>Grid view for artists/albums</summary>
     </key>
+    <key name="show-playlist-sidebar" type="b">
+      <default>true</default>
+      <summary>Show the playlist sidebar</summary>
+    </key>
+    <key name="remote-protocol" type="s">
+      <default>'sftp'</default>
+      <summary>Remote server protocol (sftp, ssh or ftp)</summary>
+    </key>
+    <key name="remote-host" type="s">
+      <default>''</default>
+      <summary>Remote server host name</summary>
+    </key>
+    <key name="remote-port" type="u">
+      <default>0</default>
+      <summary>Remote server port, 0 for the protocol default</summary>
+    </key>
+    <key name="remote-user" type="s">
+      <default>''</default>
+      <summary>Remote server user name</summary>
+    </key>
+    <key name="remote-path" type="s">
+      <default>'/music'</default>
+      <summary>Music folder on the remote server</summary>
+    </key>
     <key name="monitor-changes" type="b">
       <default>false</default>
       <summary>Monitor local file changes</summary>

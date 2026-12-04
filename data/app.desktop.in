@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Gapless
+Name=Gapless+
 GenericName=Music Player
 Comment=Play your music elegantly
 Exec=g4music %U

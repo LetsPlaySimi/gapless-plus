@@ -6,6 +6,9 @@ namespace G4 {
         private Gtk.ProgressBar _progress_bar = new Gtk.ProgressBar ();
         private PlayPanel _play_panel;
         private StorePanel _store_panel;
+        private PlaylistSidebar _playlist_sidebar;
+        private Gtk.Revealer _sidebar_revealer = new Gtk.Revealer ();
+        private SyncController? _sync = null;
 
         private int _blur_size = 512;
         private uint _bkgnd_blur = BlurMode.ALWAYS;
@@ -23,7 +26,11 @@ namespace G4 {
             var overlay = new Gtk.Overlay ();
             this.content = overlay;
             overlay.child = _toast;
-            _toast.child = _leaflet;
+            var main_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            _leaflet.hexpand = true;
+            main_box.append (_sidebar_revealer);
+            main_box.append (_leaflet);
+            _toast.child = main_box;
 
             ActionEntry[] action_entries = {
                 { ACTION_BUTTON, button_command, "s" },
@@ -32,6 +39,9 @@ namespace G4 {
                 { ACTION_SEARCH, search_by, "as" },
                 { ACTION_SELECT, start_select },
                 { ACTION_TOGGLE_SEARCH, toggle_search },
+                { ACTION_TOGGLE_PLAYLISTS, toggle_playlists },
+                { ACTION_SYNC, start_sync },
+                { ACTION_SERVER, show_server_settings },
             };
             add_action_entries (action_entries, this);
 
@@ -54,11 +64,23 @@ namespace G4 {
             _leaflet.content = _play_panel;
             _leaflet.sidebar = _store_panel;
 
+            _playlist_sidebar = new PlaylistSidebar (app, this);
+            _playlist_sidebar.playlist_activated.connect ((playlist) =>
+                open_page (build_library_uri (null, playlist)));
+            var side_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
+            side_box.append (_playlist_sidebar);
+            side_box.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
+            _sidebar_revealer.transition_type = Gtk.RevealerTransitionType.SLIDE_RIGHT;
+            _sidebar_revealer.child = side_box;
+
             setup_drop_target ();
             setup_focus_controller ();
 
             var settings = app.settings;
             settings.bind ("leaflet-mode", _leaflet, "visible-mode", SettingsBindFlags.DEFAULT);
+            settings.bind ("show-playlist-sidebar", _sidebar_revealer, "reveal-child", SettingsBindFlags.DEFAULT);
+            settings.bind ("show-playlist-sidebar", _store_panel.sidebar_btn, "visible",
+                           SettingsBindFlags.GET | SettingsBindFlags.INVERT_BOOLEAN);
             settings.bind ("maximized", this, "maximized", SettingsBindFlags.DEFAULT);
             settings.bind ("width", this, "default-width", SettingsBindFlags.DEFAULT);
             settings.bind ("height", this, "default-height", SettingsBindFlags.DEFAULT);
@@ -230,6 +252,7 @@ namespace G4 {
             rect = Gdk.Rectangle ();
             rect.x = rect.y = rect.width = rect.height = 0;
             if (widget == _progress_bar) {
+                rect.x = _sidebar_revealer.get_width ();
                 rect.y = _store_panel.header_bar.get_height ();
                 rect.width = _store_panel.get_width ();
             }
@@ -297,6 +320,25 @@ namespace G4 {
             if (_leaflet.folded) {
                 _leaflet.pop ();
             }
+        }
+
+        private void toggle_playlists () {
+            var settings = ((Application) application).settings;
+            settings.set_boolean ("show-playlist-sidebar", !settings.get_boolean ("show-playlist-sidebar"));
+        }
+
+        private void show_server_settings () {
+            get_sync_controller ().show_settings ();
+        }
+
+        private void start_sync () {
+            get_sync_controller ().sync_now ();
+        }
+
+        private SyncController get_sync_controller () {
+            if (_sync == null)
+                _sync = new SyncController ((Application) application, this);
+            return (!)_sync;
         }
 
         private void toggle_search () {
