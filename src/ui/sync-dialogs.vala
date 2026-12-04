@@ -350,14 +350,19 @@ namespace G4 {
                 var local_items = yield sync.scan_async (local, cancel);
                 var remote_items = yield sync.scan_async (remote, cancel);
                 var plan = RemoteSync.compare (local_items, remote_items);
+                progress.update (_("Checking playlists for changes…"));
+                yield sync.find_conflicts_async (plan, local, remote, local_items, remote_items, cancel);
                 progress.close ();
+
+                //  0. playlists that exist on both sides but differ
+                var replaced_local = yield resolve_conflicts (sync, plan.conflicts, local, remote, cancel);
 
                 //  1. new local files → server
                 yield run_phase (sync, plan.to_upload, local, remote, true, cfg, cancel);
 
                 //  2. new server files → this computer
                 var pulled = yield run_phase (sync, plan.to_pull, remote, local, false, cfg, cancel);
-                if (pulled)
+                if (pulled || replaced_local)
                     _app.reload_library ();
             } catch (Error e) {
                 progress.close ();
@@ -366,6 +371,53 @@ namespace G4 {
             }
             progress.close ();
             _busy = false;
+        }
+
+        /** Ask about each changed playlist. Returns true if a local file was replaced. */
+        private async bool resolve_conflicts (RemoteSync sync, GenericArray<PlaylistConflict> conflicts,
+                                              File local, File remote, Cancellable cancel) {
+            var replaced_local = false;
+            var replaced_remote = 0;
+            var remembered = ConflictChoice.SKIP;
+            var apply_all = false;
+            for (var i = 0; i < conflicts.length; i++) {
+                var conflict = conflicts[i];
+                var choice = remembered;
+                if (!apply_all) {
+                    var window = new ConflictWindow (_win, conflict, conflicts.length - i - 1);
+                    choice = yield window.choose ();
+                    if (window.apply_to_all) {
+                        apply_all = true;
+                        remembered = choice;
+                    }
+                }
+
+                //  work out the direction: +1 = this computer → server, -1 = server → this computer
+                var direction = 0;
+                switch (choice) {
+                    case ConflictChoice.USE_NEWER:
+                        direction = conflict.newer;
+                        break;
+                    case ConflictChoice.KEEP_LOCAL:
+                        direction = 1;
+                        break;
+                    case ConflictChoice.KEEP_SERVER:
+                        direction = -1;
+                        break;
+                    default:
+                        break;
+                }
+                if (direction > 0) {
+                    if (yield sync.overwrite_async (local, remote, conflict.rel_path, cancel))
+                        replaced_remote++;
+                } else if (direction < 0) {
+                    if (yield sync.overwrite_async (remote, local, conflict.rel_path, cancel))
+                        replaced_local = true;
+                }
+            }
+            if (replaced_remote > 0)
+                _win.show_toast (ngettext ("Updated %d playlist on the server", "Updated %d playlists on the server", replaced_remote).printf (replaced_remote));
+            return replaced_local;
         }
 
         private async bool run_phase (RemoteSync sync, GenericArray<SyncItem> items, File from, File to,

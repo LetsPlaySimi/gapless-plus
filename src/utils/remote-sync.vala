@@ -59,11 +59,69 @@ namespace G4 {
         public int64 size { get; set; default = 0; }
         public bool is_playlist { get; set; default = false; }
         public bool selected { get; set; default = true; }
+        public int64 modified { get; set; default = 0; }   // file modification time (unix)
+    }
+
+    /** The same playlist exists on both sides with different content. */
+    public class PlaylistConflict : Object {
+        public string rel_path { get; set; default = ""; }
+        public string local_text { get; set; default = ""; }
+        public string remote_text { get; set; default = ""; }
+        public int64 local_time { get; set; default = 0; }
+        public int64 remote_time { get; set; default = 0; }
+
+        /** 1 = this computer is newer, -1 = the server is newer, 0 = same time */
+        public int newer {
+            get {
+                return local_time > remote_time ? 1 : (local_time < remote_time ? -1 : 0);
+            }
+        }
     }
 
     public class SyncPlan : Object {
         public GenericArray<SyncItem> to_upload = new GenericArray<SyncItem> ();
         public GenericArray<SyncItem> to_pull = new GenericArray<SyncItem> ();
+        public GenericArray<PlaylistConflict> conflicts = new GenericArray<PlaylistConflict> ();
+    }
+
+    public struct DiffLine {
+        public char kind;     // ' ' same, '-' only on this computer, '+' only on the server
+        public string text;
+    }
+
+    /** Line based diff (longest common subsequence) between two texts. */
+    public GenericArray<DiffLine?> build_line_diff (string a, string b) {
+        var la = a.replace ("\r\n", "\n").split ("\n");
+        var lb = b.replace ("\r\n", "\n").split ("\n");
+        var result = new GenericArray<DiffLine?> ();
+        var n = la.length, m = lb.length;
+        if ((int64) n * m > 4000000) {
+            //  too large for a table: show both versions
+            foreach (var l in la) result.add ({ '-', l });
+            foreach (var l in lb) result.add ({ '+', l });
+            return result;
+        }
+        var table = new int[(n + 1) * (m + 1)];
+        for (var i = n - 1; i >= 0; i--) {
+            for (var j = m - 1; j >= 0; j--) {
+                table[i * (m + 1) + j] = la[i] == lb[j]
+                    ? table[(i + 1) * (m + 1) + j + 1] + 1
+                    : int.max (table[(i + 1) * (m + 1) + j], table[i * (m + 1) + j + 1]);
+            }
+        }
+        int x = 0, y = 0;
+        while (x < n && y < m) {
+            if (la[x] == lb[y]) {
+                result.add ({ ' ', la[x] }); x++; y++;
+            } else if (table[(x + 1) * (m + 1) + y] >= table[x * (m + 1) + y + 1]) {
+                result.add ({ '-', la[x] }); x++;
+            } else {
+                result.add ({ '+', lb[y] }); y++;
+            }
+        }
+        while (x < n) result.add ({ '-', la[x++] });
+        while (y < m) result.add ({ '+', lb[y++] });
+        return result;
     }
 
     public const string[] SYNC_AUDIO_EXTS = {
@@ -126,7 +184,7 @@ namespace G4 {
 
         private async void scan_dir_async (File root, File dir, HashTable<string, SyncItem> table,
                                            Cancellable? cancellable) throws Error {
-            var attrs = FileAttribute.STANDARD_NAME + "," + FileAttribute.STANDARD_TYPE + "," + FileAttribute.STANDARD_SIZE;
+            var attrs = FileAttribute.STANDARD_NAME + "," + FileAttribute.STANDARD_TYPE + "," + FileAttribute.STANDARD_SIZE + "," + FileAttribute.TIME_MODIFIED;
             var enumerator = yield dir.enumerate_children_async (attrs, FileQueryInfoFlags.NONE,
                                                                   Priority.DEFAULT, cancellable);
             while (true) {
@@ -150,6 +208,8 @@ namespace G4 {
                         var item = new SyncItem ();
                         item.rel_path = (!)rel;
                         item.size = info.get_size ();
+                        var mtime = info.get_modification_date_time ();
+                        item.modified = mtime != null ? ((!)mtime).to_unix () : 0;
                         item.is_playlist = kind == 2;
                         table[item.rel_path] = item;
                     }
@@ -172,6 +232,60 @@ namespace G4 {
             plan.to_upload.sort_with_data ((a, b) => strcmp (a.rel_path, b.rel_path));
             plan.to_pull.sort_with_data ((a, b) => strcmp (a.rel_path, b.rel_path));
             return plan;
+        }
+
+        /**
+         * Playlists (.m3u/.m3u8) that exist on both sides but differ. The time of each copy is the
+         * "#LASTCHANGE:" line in the file, falling back to the file modification time.
+         */
+        public async void find_conflicts_async (SyncPlan plan, File local_root, File remote_root,
+                                                HashTable<string, SyncItem> local, HashTable<string, SyncItem> remote,
+                                                Cancellable? cancellable = null) {
+            var paths = new GenericArray<string> ();
+            local.foreach ((path, item) => {
+                var low = path.down ();
+                if (item.is_playlist && (low.has_suffix (".m3u") || low.has_suffix (".m3u8")) && remote.contains (path))
+                    paths.add (path);
+            });
+            paths.sort_with_data ((a, b) => strcmp (a, b));
+            foreach (var path in paths) {
+                try {
+                    var lt = yield read_text_async (local_root.resolve_relative_path (path), cancellable);
+                    var rt = yield read_text_async (remote_root.resolve_relative_path (path), cancellable);
+                    if (strip_playlist_timestamp (lt) == strip_playlist_timestamp (rt))
+                        continue;
+                    var conflict = new PlaylistConflict ();
+                    conflict.rel_path = path;
+                    conflict.local_text = lt;
+                    conflict.remote_text = rt;
+                    var lts = parse_playlist_timestamp (lt);
+                    var rts = parse_playlist_timestamp (rt);
+                    conflict.local_time = lts > 0 ? lts : local[path].modified;
+                    conflict.remote_time = rts > 0 ? rts : remote[path].modified;
+                    plan.conflicts.add (conflict);
+                } catch (Error e) {
+                    warning ("Compare %s failed: %s", path, e.message);
+                }
+            }
+        }
+
+        private async string read_text_async (File file, Cancellable? cancellable) throws Error {
+            uint8[] data;
+            yield file.load_contents_async (cancellable, out data, null);
+            return (string) data;
+        }
+
+        /** Replace the copy in `to_root` with the copy in `from_root`. */
+        public async bool overwrite_async (File from_root, File to_root, string rel_path, Cancellable? cancellable = null) {
+            try {
+                var src = from_root.resolve_relative_path (rel_path);
+                var dst = to_root.resolve_relative_path (rel_path);
+                yield src.copy_async (dst, FileCopyFlags.OVERWRITE, Priority.DEFAULT, cancellable);
+                return true;
+            } catch (Error e) {
+                warning ("Replace %s failed: %s", rel_path, e.message);
+                return false;
+            }
         }
 
         /** Copy the given items from one root to another. Returns the number of failures. */

@@ -18,7 +18,14 @@ Spotify-style library layout and server sync. All original credit goes to the Ga
   - transport uses GIO/GVfs, so install `gvfs-backends` (on most GNOME systems it already is).
     Passwords are asked at connect time and never stored; SSH keys and the agent work.
 
-Only *new* files are synced (present on one side, missing on the other); nothing is overwritten or deleted.
+Missing files are synced as described above and nothing is deleted. Playlists (`.m3u`) are the exception
+to "nothing is overwritten", because they can be edited on both sides:
+
+- every saved `.m3u` carries a `#LASTCHANGE:<UTC time>` line (older files without it fall back to the file date)
+- if the same playlist exists on both sides with different content, you are asked what to do:
+  **Use Newer**, **Keep This Computer's**, **Keep Server's** or **Skip**, optionally for all remaining
+  playlists, with a **Show Differences** view (red = only here, green = only on the server)
+- copies that differ only by their timestamp are not reported
 
 ## Build
 

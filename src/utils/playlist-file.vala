@@ -19,6 +19,34 @@ namespace G4 {
         }
     }
 
+    public const string PLAYLIST_TIMESTAMP_TAG = "#LASTCHANGE:";
+
+    //  GLib returns NULL for malformed input, which the generated Vala constructor can't express
+    [CCode (cname = "g_date_time_new_from_iso8601")]
+    extern DateTime? date_time_from_iso8601 (string text, TimeZone? default_tz);
+
+    /** Unix time of the "#LASTCHANGE:" line in an m3u file, or 0 if there is none. */
+    public int64 parse_playlist_timestamp (string content) {
+        foreach (var raw in content.split ("\n")) {
+            var line = raw.strip ();
+            if (line.has_prefix (PLAYLIST_TIMESTAMP_TAG)) {
+                var dt = date_time_from_iso8601 (line.substring (PLAYLIST_TIMESTAMP_TAG.length).strip (), null);
+                return dt != null ? ((!)dt).to_unix () : 0;
+            }
+        }
+        return 0;
+    }
+
+    /** Content without the timestamp line and with normalized line ends, for comparing two copies. */
+    public string strip_playlist_timestamp (string content) {
+        var sb = new StringBuilder ();
+        foreach (var raw in content.replace ("\r\n", "\n").split ("\n")) {
+            if (!raw.strip ().has_prefix (PLAYLIST_TIMESTAMP_TAG))
+                sb.append (raw).append_c ('\n');
+        }
+        return sb.str.strip ();
+    }
+
     public bool is_playlist_file (string mimetype) {
         return get_playlist_type (mimetype) != PlayListType.NONE;
     }
@@ -142,6 +170,9 @@ namespace G4 {
 
     public bool save_m3u8_file (DataOutputStream dos, File? parent, GenericArray<string> uris, string? title, bool with_titles) throws Error {
         if (!dos.put_string ("#EXTM3U\n"))
+            return false;
+        //  last change time (UTC, ISO 8601), used to detect which copy of a playlist is newer
+        if (!dos.put_string (@"$(PLAYLIST_TIMESTAMP_TAG)$(new DateTime.now_utc ().format ("%Y-%m-%dT%H:%M:%SZ"))\n"))
             return false;
         if (title != null && with_titles && !dos.put_string (@"#PLAYLIST:$((!)title)\n"))
             return false;
