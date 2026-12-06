@@ -39,6 +39,7 @@ sources = [
   'utils/music-loader.vala',
   'utils/discord-presence.vala',
   'utils/playlist-file.vala',
+  'utils/playlist-share.vala',
   'utils/remote-sync.vala',
   'utils/portal.vala',
   'utils/tag-cache.vala',

@@ -5,7 +5,7 @@ namespace G4 {
      * unix socket (discord-ipc-N), so no extra library or network access is needed.
      */
     public class DiscordRpc : Object {
-        private const int64 RETRY_INTERVAL_MS = 5000;
+        public const int RETRY_INTERVAL_MS = 5000;
 
         private string _client_id;
         private SocketConnection? _conn = null;
@@ -15,6 +15,9 @@ namespace G4 {
         private string? _pending = null;
         private int64 _last_attempt = 0;
         private uint _nonce = 0;
+
+        /** Discord closed the connection. */
+        public signal void disconnected ();
 
         public DiscordRpc (string client_id) {
             _client_id = client_id;
@@ -217,6 +220,7 @@ namespace G4 {
             if (conn == _conn) {
                 _ready = false;
                 _conn = null;
+                disconnected ();
             }
         }
     }
@@ -289,14 +293,45 @@ namespace G4 {
             schedule_update ();
         }
 
+        //  Make one update from a series of quick changes. Do not start the timer again while it runs:
+        //  position_updated comes every 100 ms, and a timer that starts again each time never ends.
         private void schedule_update () {
             if (_timer != 0)
-                Source.remove (_timer);
+                return;
             _timer = Timeout.add (400, () => {
                 _timer = 0;
-                update.begin ();
+                run_update.begin ();
                 return Source.REMOVE;
             });
+        }
+
+        private uint _retry_timer = 0;
+
+        private void schedule_retry () {
+            if (_retry_timer != 0)
+                return;
+            _retry_timer = Timeout.add (DiscordRpc.RETRY_INTERVAL_MS + 100, () => {
+                _retry_timer = 0;
+                schedule_update ();
+                return Source.REMOVE;
+            });
+        }
+
+        private bool _updating = false;
+        private bool _update_again = false;
+
+        //  Do one update at a time. If a change comes during an update, do one more update after it.
+        private async void run_update () {
+            if (_updating) {
+                _update_again = true;
+                return;
+            }
+            _updating = true;
+            do {
+                _update_again = false;
+                yield update ();
+            } while (_update_again);
+            _updating = false;
         }
 
         private async void update () {
@@ -316,11 +351,18 @@ namespace G4 {
                 _rpc?.close ();
                 _rpc = new DiscordRpc (client_id);
                 _rpc_client_id = client_id;
+                //  For example, if Discord starts again, connect again and show the status again
+                ((!) _rpc).disconnected.connect (schedule_retry);
             }
             var rpc = (!) _rpc;
 
             //  connect even while paused so the settings dialog can tell the user what is wrong
-            apply_status ((yield rpc.connect_async ()) ? DiscordStatus.CONNECTED : DiscordStatus.NOT_FOUND);
+            var ok = yield rpc.connect_async ();
+            apply_status (ok ? DiscordStatus.CONNECTED : DiscordStatus.NOT_FOUND);
+            if (!ok) {
+                schedule_retry ();   // Discord can start later, or it can close the connection
+                return;
+            }
 
             var music = _app.current_music;
             if (music == null || _app.player.state != Gst.State.PLAYING) {
