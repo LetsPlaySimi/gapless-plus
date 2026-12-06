@@ -43,6 +43,14 @@
       <default>'/music'</default>
       <summary>Music folder on the remote server</summary>
     </key>
+    <key name="discord-presence" type="b">
+      <default>false</default>
+      <summary>Show the playing song on Discord</summary>
+    </key>
+    <key name="discord-client-id" type="s">
+      <default>''</default>
+      <summary>Discord application ID used for the presence</summary>
+    </key>
     <key name="monitor-changes" type="b">
       <default>false</default>
       <summary>Monitor local file changes</summary>

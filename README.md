@@ -27,6 +27,21 @@ to "nothing is overwritten", because they can be edited on both sides:
   playlists, with a **Show Differences** view (red = only here, green = only on the server)
 - copies that differ only by their timestamp are not reported
 
+## Discord status ("Listening to …")
+
+Main menu → *Discord Presence…* → switch *Show what I'm listening to* on. Keep the Discord desktop app running
+(native, Flatpak and Snap sockets are all detected). The song title and artist are shown with a progress bar,
+and the status is removed when you pause or stop. It only talks to Discord's local socket.
+
+**For whoever builds/distributes Gapless+:** create one application at
+https://discord.com/developers/applications (its name is what Discord shows after "Listening to", its icon is
+shown on the status) and build with its Application ID, so users need no Discord setup:
+
+    meson setup build -Ddiscord_client_id=123456789012345678
+
+(NixOS: `mesonFlags = [ "-Ddiscord_client_id=123456789012345678" ];` in `default.nix`.)
+The ID is public, not a secret. Without it, each user pastes their own ID in the same dialog.
+
 ## Build
 
     sudo apt install valac meson libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \

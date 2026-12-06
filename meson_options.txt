@@ -1,0 +1,2 @@
+option('discord_client_id', type: 'string', value: '',
+  description: 'Discord application ID built into the app, so users need no Discord setup for the "Listening to" status')

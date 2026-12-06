@@ -41,6 +41,7 @@ namespace G4 {
                 { ACTION_TOGGLE_SEARCH, toggle_search },
                 { ACTION_TOGGLE_PLAYLISTS, toggle_playlists },
                 { ACTION_SYNC, start_sync },
+                { ACTION_DISCORD, show_discord_settings },
                 { ACTION_SERVER, show_server_settings },
             };
             add_action_entries (action_entries, this);
@@ -336,6 +337,10 @@ namespace G4 {
 
         private void show_server_settings () {
             get_sync_controller ().show_settings ();
+        }
+
+        private void show_discord_settings () {
+            new DiscordSettingsWindow ((Application) application, this).present ();
         }
 
         private void start_sync () {

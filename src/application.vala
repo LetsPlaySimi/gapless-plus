@@ -68,6 +68,7 @@ namespace G4 {
                 warning ("Initialize MPRIS session failed\n");
 
             var settings = _settings = new Settings (application_id); 
+            _discord = new DiscordPresence (this);
             settings.bind ("color-scheme", this, "color-scheme", SettingsBindFlags.DEFAULT);
             settings.bind ("music-dir", this, "music-folder", SettingsBindFlags.DEFAULT);
             settings.bind ("sort-mode", this, "sort-mode", SettingsBindFlags.DEFAULT);
@@ -628,6 +629,7 @@ namespace G4 {
         }
 
         private int _cover_size = 360;
+        private DiscordPresence? _discord = null;
 
         private async void on_player_tag_parsed (string? u, Gst.TagList? tags) {
             var uri = u ?? "";

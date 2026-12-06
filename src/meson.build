@@ -37,6 +37,7 @@ sources = [
   'utils/music.vala',
   'utils/music-library.vala',
   'utils/music-loader.vala',
+  'utils/discord-presence.vala',
   'utils/playlist-file.vala',
   'utils/remote-sync.vala',
   'utils/portal.vala',
@@ -50,6 +51,17 @@ conf.set_quoted('CODE_NAME', meson.project_name())
 conf.set_quoted('VERSION', version)
 conf.set_quoted('LOCALEDIR', get_option('prefix') / get_option('localedir'))
 configure_file(output: 'config.h', configuration: conf)
+
+discord_id = get_option('discord_client_id').strip()
+if discord_id != ''
+  # to_int() stops the configure step if this is not a plain number
+  assert(discord_id.to_int() > 0, 'discord_client_id must be the numeric Application ID from the Discord developer portal')
+endif
+sources += configure_file(
+  input: 'utils/discord-default.vala.in',
+  output: 'discord-default.vala',
+  configuration: {'DISCORD_CLIENT_ID': discord_id},
+)
 
 c_name = meson.project_name()
 res_name = c_name + '-resources'

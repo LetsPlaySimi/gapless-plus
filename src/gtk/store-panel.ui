@@ -115,6 +115,10 @@
         <attribute name="label" translatable="yes">Ser_ver Settings…</attribute>
         <attribute name="action">win.server-settings</attribute>
       </item>
+      <item>
+        <attribute name="label" translatable="yes">_Discord Presence…</attribute>
+        <attribute name="action">win.discord-settings</attribute>
+      </item>
     </section>
     <section>
       <item>
