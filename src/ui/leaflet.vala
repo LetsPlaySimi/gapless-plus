@@ -124,6 +124,12 @@ namespace G4 {
             _view_height = height;
 
             var stack = _widget.widget;
+            {
+                //  GTK expects every child to be measured before it is allocated
+                int m, n, mb, nb;
+                stack.measure (Gtk.Orientation.HORIZONTAL, -1, out m, out n, out mb, out nb);
+                stack.measure (Gtk.Orientation.VERTICAL, width, out m, out n, out mb, out nb);
+            }
             var folded = width < _content_min_width * 2;
             if (_folded != folded || first) {
                 _folded = folded;

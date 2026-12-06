@@ -147,7 +147,20 @@ namespace G4 {
 
     /** Default local music folder: /home/$USER/music */
     public string default_music_dir () {
-        return Path.build_filename (Environment.get_home_dir (), "music");
+        var home_music = Path.build_filename (Environment.get_home_dir (), "music");
+        string? xdg_music = (string?) Environment.get_user_special_dir (UserDirectory.MUSIC);
+        if (!dir_has_entries (home_music) && xdg_music != null && dir_has_entries ((!) xdg_music))
+            return (!) xdg_music;   // e.g. ~/Music, where an existing library usually lives
+        return home_music;
+    }
+
+    private bool dir_has_entries (string path) {
+        try {
+            var dir = Dir.open (path);
+            return dir.read_name () != null;
+        } catch (FileError e) {
+            return false;
+        }
     }
 
     public class RemoteSync : Object {

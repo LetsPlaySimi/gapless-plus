@@ -67,8 +67,15 @@ namespace G4 {
             _playlist_sidebar = new PlaylistSidebar (app, this);
             _playlist_sidebar.playlist_activated.connect ((playlist) =>
                 open_page (build_library_uri (null, playlist)));
+            var side_clamp = new Adw.Clamp ();
+            side_clamp.maximum_size = PlaylistSidebar.WIDTH;
+            side_clamp.tightening_threshold = PlaylistSidebar.WIDTH;
+            side_clamp.hexpand = false;
+            side_clamp.child = _playlist_sidebar;
             var side_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
-            side_box.append (_playlist_sidebar);
+            side_box.hexpand = false;
+            _sidebar_revealer.hexpand = false;
+            side_box.append (side_clamp);
             side_box.append (new Gtk.Separator (Gtk.Orientation.VERTICAL));
             _sidebar_revealer.transition_type = Gtk.RevealerTransitionType.SLIDE_RIGHT;
             _sidebar_revealer.child = side_box;

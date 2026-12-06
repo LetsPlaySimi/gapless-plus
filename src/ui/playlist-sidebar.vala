@@ -30,6 +30,7 @@ namespace G4 {
             Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
             _app = app;
             width_request = WIDTH;
+            hexpand = false;
             add_css_class ("playlist-sidebar");
 
             append (create_header ());
