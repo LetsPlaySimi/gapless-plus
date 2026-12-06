@@ -10,6 +10,14 @@ Spotify-style library layout and server sync. All original credit goes to the Ga
   - **+** button to create a playlist (saved as an `.m3u` in your music folder)
   - **Downloaded** filter: only playlists whose songs are all local files
   - hide button; a show button then appears in the main header
+  - right-click a playlist (or long-press it) to open its menu:
+    - **Rename…** changes the playlist title (the file name stays the same)
+    - **Set Preview Image…** copies a JPEG, PNG or WebP image next to the playlist, with the same name
+      (for example `Chill.jpg` for `Chill.m3u`). **Remove Preview Image** deletes this copy.
+    - **Share…** packs the playlist, its songs and its preview image into one `.tar.gz` file.
+      All files go into one folder, and the `.m3u` in it refers to the songs by their names in that folder.
+      Songs that are not local files are not included.
+    - **Delete…** moves the playlist file and its preview image to the trash. The songs stay.
 - **Server sync over SSH / SFTP / FTP** (main menu: *Server Settings…* and *Sync with Server*):
   - default local folder is `/home/$USER/music`, changeable in Server Settings
   - after connecting, both folders are compared; new local files (music and playlists) are offered

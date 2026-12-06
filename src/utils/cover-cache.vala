@@ -40,7 +40,7 @@ namespace G4 {
                     var info = (!)pi;
                     unowned var ctype = info.get_content_type () ?? "";
                     unowned var name = info.get_name ();
-                    if (is_cover_file (ctype, name)) {
+                    if (is_cover_file (ctype, name) && !is_playlist_image (dir, name)) {
                         //  print ("Find external cover: %s\n", name);
                         return name;
                     }
@@ -49,6 +49,19 @@ namespace G4 {
             }
             return null;
         }
+    }
+
+    //  A playlist preview image (for example "Cover Songs.jpg" next to "Cover Songs.m3u") is not an album cover.
+    private bool is_playlist_image (File dir, string name) {
+        var dot = name.last_index_of_char ('.');
+        if (dot <= 0)
+            return false;
+        var stem = name.substring (0, dot);
+        foreach (var ext in SYNC_PLAYLIST_EXTS) {
+            if (dir.get_child (stem + "." + ext).query_exists ())
+                return true;
+        }
+        return false;
     }
 
     public bool is_cover_file (string content_type, string name) {

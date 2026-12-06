@@ -6,6 +6,7 @@ namespace G4 {
      *  - a button to hide the bar (the main header gets a button to show it again)
      *  - a button to create a new playlist
      *  - a "Downloaded" filter that only shows playlists whose songs are all local files
+     *  - a context menu (right click) to rename, delete or share a playlist, or to set its preview image
      */
     public class PlaylistSidebar : Gtk.Box {
         public const int WIDTH = 280;
@@ -58,6 +59,8 @@ namespace G4 {
             _empty_label.justify = Gtk.Justification.CENTER;
             _empty_label.margin_start = _empty_label.margin_end = 16;
             _empty_label.add_css_class ("dim-label");
+
+            install_menu_actions ();
 
             _stack.add_named (scroll, "list");
             _stack.add_named (_empty_label, "empty");
@@ -202,6 +205,7 @@ namespace G4 {
             icon.pixel_size = 24;
             icon.width_request = 44;
             icon.height_request = 44;
+            icon.overflow = Gtk.Overflow.HIDDEN;
             icon.add_css_class ("card");
 
             var vbox = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
@@ -227,6 +231,23 @@ namespace G4 {
             box.append (vbox);
             box.append (badge);
             item.child = box;
+
+            //  right click (or long press) opens the context menu of the playlist in this row
+            var click = new Gtk.GestureClick ();
+            click.button = Gdk.BUTTON_SECONDARY;
+            click.pressed.connect ((n, x, y) => {
+                var playlist = item.item as Playlist;
+                if (playlist != null)
+                    show_context_menu (box, (!) playlist, x, y);
+            });
+            box.add_controller (click);
+            var press = new Gtk.GestureLongPress ();
+            press.pressed.connect ((x, y) => {
+                var playlist = item.item as Playlist;
+                if (playlist != null)
+                    show_context_menu (box, (!) playlist, x, y);
+            });
+            box.add_controller (press);
         }
 
         private void on_item_bind (Object obj) {
@@ -237,6 +258,15 @@ namespace G4 {
             var title = (Gtk.Label) ((!) vbox.get_first_child ());
             var subtitle = (Gtk.Label) ((!) title.get_next_sibling ());
             var badge = (!) box.get_last_child ();
+            var icon = (Gtk.Image) ((!) box.get_first_child ());
+            var texture = load_preview_texture (playlist.list_uri);
+            if (texture != null) {
+                icon.paintable = (!) texture;
+                icon.pixel_size = 44;
+            } else {
+                icon.icon_name = "view-list-symbolic";
+                icon.pixel_size = 24;
+            }
 
             title.label = playlist.title;
             var count = (int) playlist.length;
@@ -248,6 +278,309 @@ namespace G4 {
             var playlist = _filter_model.get_item (position) as Playlist;
             if (playlist != null)
                 playlist_activated ((!)playlist);
+        }
+
+        /*  ---- preview images ---- */
+
+        private HashTable<string, Gdk.Texture> _textures = new HashTable<string, Gdk.Texture> (str_hash, str_equal);
+
+        private Gdk.Texture? load_preview_texture (string list_uri) {
+            var image = find_playlist_image (list_uri);
+            if (image == null)
+                return null;
+            var file = (!) image;
+            var key = file.get_uri ();
+            try {
+                var info = file.query_info (FileAttribute.TIME_MODIFIED, FileQueryInfoFlags.NONE);
+                var mtime = info.get_modification_date_time ();
+                key += "#" + (mtime != null ? ((!) mtime).to_unix ().to_string () : "0");
+            } catch (Error e) {
+            }
+            Gdk.Texture? texture = _textures[key];
+            if (texture == null) {
+                var path = file.get_path ();
+                if (path == null)
+                    return null;
+                try {
+                    var size = 44 * scale_factor;
+                    var pixbuf = new Gdk.Pixbuf.from_file_at_scale ((!) path, size, size, true);
+                    texture = Gdk.Texture.for_pixbuf (pixbuf);
+                    _textures[key] = (!) texture;
+                } catch (Error e) {
+                    warning ("Load playlist image %s: %s", (!) path, e.message);
+                    return null;
+                }
+            }
+            return texture;
+        }
+
+        /*  ---- context menu ---- */
+
+        private const string ACTION_PREFIX = "playlist-menu.";
+
+        private void install_menu_actions () {
+            var group = new SimpleActionGroup ();
+            ActionEntry[] entries = {
+                { "rename", on_action_rename, "s" },
+                { "delete", on_action_delete, "s" },
+                { "set-image", on_action_set_image, "s" },
+                { "remove-image", on_action_remove_image, "s" },
+                { "share", on_action_share, "s" },
+            };
+            group.add_action_entries (entries, this);
+            insert_action_group ("playlist-menu", group);
+        }
+
+        private static MenuItem menu_item (string label, string action, string list_uri) {
+            var item = new MenuItem (label, null);
+            item.set_action_and_target_value (ACTION_PREFIX + action, new Variant.string (list_uri));
+            return item;
+        }
+
+        private void show_context_menu (Gtk.Widget row, Playlist playlist, double x, double y) {
+            var uri = playlist.list_uri;
+            if (uri.length == 0)
+                return;
+            var menu = new Menu ();
+            var section1 = new Menu ();
+            section1.append_item (menu_item (_("_Rename…"), "rename", uri));
+            section1.append_item (menu_item (_("Set Preview _Image…"), "set-image", uri));
+            if (find_playlist_image (uri) != null)
+                section1.append_item (menu_item (_("Remove Preview Image"), "remove-image", uri));
+            menu.append_section (null, section1);
+            var section2 = new Menu ();
+            section2.append_item (menu_item (_("_Share…"), "share", uri));
+            menu.append_section (null, section2);
+            var section3 = new Menu ();
+            section3.append_item (menu_item (_("_Delete…"), "delete", uri));
+            menu.append_section (null, section3);
+
+            var popover = new Gtk.PopoverMenu.from_model (menu);
+            popover.set_parent (row);
+            popover.has_arrow = false;
+            popover.halign = Gtk.Align.START;
+            Gdk.Rectangle rect = { (int) x, (int) y, 1, 1 };
+            popover.set_pointing_to (rect);
+            popover.closed.connect (() => Idle.add (() => {
+                popover.unparent ();
+                return Source.REMOVE;
+            }));
+            popover.popup ();
+        }
+
+        private Playlist? playlist_from_param (Variant? parameter) {
+            var uri = parameter?.get_string () ?? "";
+            return uri.length > 0 ? _app.loader.library.get_playlist (uri) : (Playlist?) null;
+        }
+
+        private void show_toast (string text, string? uri = null) {
+            Window.get_default ()?.show_toast (text, uri);
+        }
+
+        private void on_action_rename (SimpleAction action, Variant? parameter) {
+            var playlist = playlist_from_param (parameter);
+            if (playlist == null)
+                return;
+            var pl = (!) playlist;
+            var dialog = new Adw.MessageDialog ((Gtk.Window?) get_root (), _("Rename Playlist"), null);
+            var entry = new Gtk.Entry ();
+            entry.text = pl.title;
+            entry.placeholder_text = _("Playlist name");
+            entry.activates_default = true;
+            dialog.set_extra_child (entry);
+            dialog.add_response ("cancel", _("_Cancel"));
+            dialog.add_response ("rename", _("_Rename"));
+            dialog.set_response_appearance ("rename", Adw.ResponseAppearance.SUGGESTED);
+            dialog.default_response = "rename";
+            dialog.close_response = "cancel";
+            dialog.response.connect ((response) => {
+                var title = entry.text.strip ();
+                if (response != "rename" || title.length == 0 || title == pl.title)
+                    return;
+                _app.rename_playlist_async.begin (pl, title, (obj, res) => {
+                    if (!_app.rename_playlist_async.end (res))
+                        show_toast (_("Cannot rename the playlist"));
+                });
+            });
+            dialog.present ();
+            entry.grab_focus ();
+        }
+
+        private void on_action_delete (SimpleAction action, Variant? parameter) {
+            var playlist = playlist_from_param (parameter);
+            if (playlist == null)
+                return;
+            var pl = (!) playlist;
+            var dialog = new Adw.MessageDialog ((Gtk.Window?) get_root (),
+                _("Delete Playlist?"),
+                _("Gapless+ moves the playlist \"%s\" to the trash. It does not delete the songs.").printf (pl.title));
+            dialog.add_response ("cancel", _("_Cancel"));
+            dialog.add_response ("delete", _("_Delete"));
+            dialog.set_response_appearance ("delete", Adw.ResponseAppearance.DESTRUCTIVE);
+            dialog.default_response = "cancel";
+            dialog.close_response = "cancel";
+            dialog.response.connect ((response) => {
+                if (response == "delete")
+                    delete_playlist.begin (pl);
+            });
+            dialog.present ();
+        }
+
+        private async void delete_playlist (Playlist playlist) {
+            var uri = playlist.list_uri;
+            var file = File.new_for_uri (uri);
+            var image = find_playlist_image (uri);
+            try {
+                yield trash_file (file);
+            } catch (Error e) {
+                show_toast (_("Cannot delete the playlist: %s").printf (e.message));
+                return;
+            }
+            if (image != null) {
+                try {
+                    yield trash_file ((!) image);
+                } catch (Error e) {
+                    warning ("Trash playlist image: %s", e.message);
+                }
+            }
+            yield _app.loader.on_file_removed (file);
+            reload_playlists ();
+            show_toast (_("The playlist \"%s\" is in the trash").printf (playlist.title));
+        }
+
+        //  Use the trash portal first (it also works in a Flatpak sandbox), then GIO.
+        private static async void trash_file (File file) throws Error {
+            try {
+                if (yield new Portal ().trash_file_async (file.get_uri ()))
+                    return;
+            } catch (Error e) {
+                debug ("Trash portal: %s", e.message);
+            }
+            yield file.trash_async (Priority.DEFAULT, null);
+        }
+
+        private void on_action_set_image (SimpleAction action, Variant? parameter) {
+            var playlist = playlist_from_param (parameter);
+            if (playlist != null)
+                choose_image.begin ((!) playlist);
+        }
+
+        private async void choose_image (Playlist playlist) {
+            var filter = new Gtk.FileFilter ();
+            filter.name = _("Images");
+            filter.add_mime_type ("image/jpeg");
+            filter.add_mime_type ("image/png");
+            filter.add_mime_type ("image/webp");
+            var source = yield show_open_image_dialog ((Gtk.Window?) get_root (), filter);
+            if (source == null)
+                return;
+            var uri = playlist.list_uri;
+            var src = (!) source;
+            string? error = null;
+            yield run_void_async (() => {
+                try {
+                    set_playlist_image (uri, src);
+                } catch (Error e) {
+                    error = e.message;
+                }
+            });
+            if (error != null)
+                show_toast (_("Cannot set the preview image: %s").printf ((!) error));
+            reload_playlists ();
+        }
+
+        private void on_action_remove_image (SimpleAction action, Variant? parameter) {
+            var playlist = playlist_from_param (parameter);
+            if (playlist == null)
+                return;
+            try {
+                remove_playlist_image (((!) playlist).list_uri);
+            } catch (Error e) {
+                show_toast (e.message);
+            }
+            reload_playlists ();
+        }
+
+        private static async File? show_open_image_dialog (Gtk.Window? parent, Gtk.FileFilter filter) {
+#if GTK_4_10
+            var filters = new ListStore (typeof (Gtk.FileFilter));
+            filters.append (filter);
+            var dialog = new Gtk.FileDialog ();
+            dialog.title = _("Select a Preview Image");
+            dialog.filters = filters;
+            dialog.set_default_filter (filter);
+            dialog.modal = true;
+            var pictures = (string?) Environment.get_user_special_dir (UserDirectory.PICTURES);
+            if (pictures != null)
+                dialog.initial_folder = File.new_for_path ((!) pictures);
+            try {
+                return yield dialog.open (parent, null);
+            } catch (Error e) {
+            }
+            return null;
+#else
+            File? result = null;
+            var chooser = new Gtk.FileChooserNative (_("Select a Preview Image"), parent, Gtk.FileChooserAction.OPEN, null, null);
+            chooser.modal = true;
+            chooser.add_filter (filter);
+            chooser.response.connect ((id) => {
+                if (id == Gtk.ResponseType.ACCEPT)
+                    result = chooser.get_file ();
+                Idle.add (show_open_image_dialog.callback);
+            });
+            chooser.show ();
+            yield;
+            return result;
+#endif
+        }
+
+        private void on_action_share (SimpleAction action, Variant? parameter) {
+            var playlist = playlist_from_param (parameter);
+            if (playlist != null)
+                share_playlist.begin ((!) playlist);
+        }
+
+        private async void share_playlist (Playlist playlist) {
+            var filter = new Gtk.FileFilter ();
+            filter.name = _("Compressed Archive (tar.gz)");
+            filter.add_pattern ("*.tar.gz");
+            filter.add_pattern ("*.tgz");
+            var downloads = ((string?) Environment.get_user_special_dir (UserDirectory.DOWNLOAD)) ?? Environment.get_home_dir ();
+            var initial = File.new_for_path (downloads).get_child (safe_file_name (playlist.title) + ".tar.gz");
+            var target = yield show_save_file_dialog ((Gtk.Window?) get_root (), initial, {filter});
+            if (target == null)
+                return;
+
+            var file = (!) target;
+            var name = file.get_basename () ?? "";
+            if (!name.has_suffix (".tar.gz") && !name.has_suffix (".tgz")) {
+                var parent = file.get_parent ();
+                if (parent != null)
+                    file = ((!) parent).get_child (name + ".tar.gz");
+            }
+
+            show_toast (_("Gapless+ puts the playlist \"%s\" into an archive…").printf (playlist.title));
+            //  take a copy of the song list: the playlist can change while the archive is written
+            var copy = new Playlist (playlist.title, playlist.list_uri);
+            copy.extend (playlist.items);
+            ShareResult? result = null;
+            string? error = null;
+            yield run_void_async (() => {
+                try {
+                    result = share_playlist_to_archive (copy, file);
+                } catch (Error e) {
+                    error = e.message;
+                }
+            });
+            if (error != null || result == null) {
+                show_toast (_("Cannot share the playlist: %s").printf (error ?? ""));
+                return;
+            }
+            var r = (!) result;
+            var text = ngettext ("%d song is in %s", "%d songs are in %s", r.added).printf (r.added, file.get_basename () ?? "");
+            if (r.skipped > 0)
+                text += " " + ngettext ("(%d song is not a local file and is not in the archive)", "(%d songs are not local files and are not in the archive)", r.skipped).printf (r.skipped);
+            show_toast (text, file.get_uri ());
         }
 
         private void show_new_playlist_dialog () {
