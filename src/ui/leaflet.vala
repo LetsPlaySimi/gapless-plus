@@ -112,6 +112,14 @@ namespace G4 {
             natural = int.max (natural1, natural2);
         }
 
+        //  GTK expects a child to be measured before it is allocated
+        private void allocate_child (Gtk.Widget child, Gtk.Allocation allocation, int baseline) {
+            int m, n, mb, nb;
+            child.measure (Gtk.Orientation.HORIZONTAL, -1, out m, out n, out mb, out nb);
+            child.measure (Gtk.Orientation.VERTICAL, allocation.width, out m, out n, out mb, out nb);
+            child.allocate_size (allocation, baseline);
+        }
+
         public override void size_allocate (int width, int height, int baseline) {
             var first = _view_width == 0 && width > 0;
             if (first) {
@@ -124,12 +132,6 @@ namespace G4 {
             _view_height = height;
 
             var stack = _widget.widget;
-            {
-                //  GTK expects every child to be measured before it is allocated
-                int m, n, mb, nb;
-                stack.measure (Gtk.Orientation.HORIZONTAL, -1, out m, out n, out mb, out nb);
-                stack.measure (Gtk.Orientation.VERTICAL, width, out m, out n, out mb, out nb);
-            }
             var folded = width < _content_min_width * 2;
             if (_folded != folded || first) {
                 _folded = folded;
@@ -157,9 +159,9 @@ namespace G4 {
             if (folded) {
                 (_content as SizeWatcher)?.size_to_change (width, height);
                 (_sidebar as SizeWatcher)?.size_to_change (width, height);
-                _content.allocate_size (allocation, baseline);
-                _sidebar.allocate_size (allocation, baseline);
-                stack.allocate_size (allocation, baseline);
+                allocate_child (_content, allocation, baseline);
+                allocate_child (_sidebar, allocation, baseline);
+                allocate_child (stack, allocation, baseline);
             } else {
                 var rtl = get_direction () == Gtk.TextDirection.RTL;
                 var content_width = (int) (width * _content_fraction).clamp (_content_min_width, _content_max_width);
@@ -169,14 +171,14 @@ namespace G4 {
                 allocation.x = rtl ? content_width : 0;
                 allocation.width = side_width;
                 (_sidebar as SizeWatcher)?.size_to_change (side_width, height);
-                _sidebar.allocate_size (allocation, baseline);
-                stack.allocate_size (allocation, baseline);
+                allocate_child (_sidebar, allocation, baseline);
+                allocate_child (stack, allocation, baseline);
 
                 //  put content at end
                 allocation.x = rtl ? 0 : side_width;
                 allocation.width = content_width;
                 (_content as SizeWatcher)?.size_to_change (content_width, height);
-                _content.allocate_size (allocation, baseline);
+                allocate_child (_content, allocation, baseline);
             }
         }
 

@@ -227,8 +227,18 @@ namespace G4 {
         return custom.length > 0 ? custom : DISCORD_DEFAULT_CLIENT_ID;
     }
 
+    public enum DiscordStatus {
+        OFF,
+        NO_ID,          // switched on, but there is no application ID
+        NOT_FOUND,      // Discord is not running (or its socket was not found)
+        CONNECTED
+    }
+
     /** Publishes the playing song to Discord while enabled in the settings. */
     public class DiscordPresence : Object {
+        public DiscordStatus status { get; private set; default = DiscordStatus.OFF; }
+        public signal void status_changed ();
+
         private Application _app;
         private DiscordRpc? _rpc = null;
         private string _rpc_client_id = "";
@@ -267,6 +277,18 @@ namespace G4 {
                 schedule_update ();
         }
 
+        private void apply_status (DiscordStatus value) {
+            if (status != value) {
+                status = value;
+                message ("Discord presence: %s", value.to_string ());
+                status_changed ();
+            }
+        }
+
+        public void refresh () {
+            schedule_update ();
+        }
+
         private void schedule_update () {
             if (_timer != 0)
                 Source.remove (_timer);
@@ -279,6 +301,7 @@ namespace G4 {
 
         private async void update () {
             if (!enabled) {
+                apply_status (_app.settings.get_boolean ("discord-presence") ? DiscordStatus.NO_ID : DiscordStatus.OFF);
                 if (_rpc != null) {
                     yield ((!) _rpc).clear ();
                     ((!) _rpc).close ();
@@ -295,6 +318,9 @@ namespace G4 {
                 _rpc_client_id = client_id;
             }
             var rpc = (!) _rpc;
+
+            //  connect even while paused so the settings dialog can tell the user what is wrong
+            apply_status ((yield rpc.connect_async ()) ? DiscordStatus.CONNECTED : DiscordStatus.NOT_FOUND);
 
             var music = _app.current_music;
             if (music == null || _app.player.state != Gst.State.PLAYING) {
@@ -314,6 +340,23 @@ namespace G4 {
     }
 
     public class DiscordSettingsWindow : Adw.PreferencesWindow {
+        private static void update_status (Adw.ActionRow row, DiscordStatus status) {
+            switch (status) {
+                case DiscordStatus.CONNECTED:
+                    row.subtitle = _("Connected to Discord");
+                    break;
+                case DiscordStatus.NOT_FOUND:
+                    row.subtitle = _("Discord not found. Is the Discord desktop app running?");
+                    break;
+                case DiscordStatus.NO_ID:
+                    row.subtitle = _("Enter an application ID to continue");
+                    break;
+                default:
+                    row.subtitle = _("Off");
+                    break;
+            }
+        }
+
         public DiscordSettingsWindow (Application app, Gtk.Window? parent) {
             this.title = _("Discord Presence");
             this.modal = true;
@@ -341,6 +384,18 @@ namespace G4 {
             id_row.title = built_in ? _("Custom Application ID (optional)") : _("Application ID");
             id_row.input_purpose = Gtk.InputPurpose.DIGITS;
             group.add (id_row);
+
+            var status_row = new Adw.ActionRow ();
+            status_row.title = _("Status");
+            status_row.subtitle_selectable = true;
+            group.add (status_row);
+            var discord = app.discord;
+            if (discord != null) {
+                var d = (!) discord;
+                update_status (status_row, d.status);
+                d.status_changed.connect (() => update_status (status_row, d.status));
+                d.refresh ();
+            }
             page.add (group);
             this.add (page);
 

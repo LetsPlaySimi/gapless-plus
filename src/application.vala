@@ -278,6 +278,12 @@ namespace G4 {
             }
         }
 
+        public DiscordPresence? discord {
+            get {
+                return _discord;
+            }
+        }
+
         public GstPlayer player {
             get {
                 return _player;
