@@ -73,8 +73,8 @@ namespace G4 {
             _repeat.add_css_class ("flat");
             _repeat.toggled.connect (() => {
                 _repeat.icon_name = _repeat.active ? "media-playlist-repeat-song-symbolic" : "media-playlist-repeat-symbolic";
-                app.single_loop = ! app.single_loop;
             });
+            app.bind_property ("single-loop", _repeat, "active", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
 
             _prev.valign = Gtk.Align.CENTER;
             _prev.action_name = ACTION_APP + ACTION_PREV;

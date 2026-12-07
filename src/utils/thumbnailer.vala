@@ -124,6 +124,17 @@ namespace G4 {
         }
 
         public async Gdk.Pixbuf? load_directly_async (Music music, int size) {
+            //  Only a playlist with a user chosen preview image uses it, all others keep the default cover
+            var image_uri = (music is Playlist) ? ((Playlist) music).image_uri : null;
+            if (image_uri != null) {
+                var image = File.new_for_uri ((!) image_uri);
+                var image_buf = yield run_async<Gdk.Pixbuf?> (() => {
+                    return load_clamp_pixbuf_from_file (image, size * _scale_factor);
+                });
+                if (image_buf != null)
+                    return image_buf;
+            }
+
             var file = File.new_for_uri (music.uri);
             var is_native = file.is_native ();
             if (!_remote_thumbnail && !is_native) {

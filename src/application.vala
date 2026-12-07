@@ -27,6 +27,7 @@ namespace G4 {
         public signal void music_cover_parsed (Music music, Gdk.Pixbuf? cover, string? cover_uri);
         public signal void music_library_changed (bool external);
         public signal void playlist_added (Playlist playlist);
+        public signal void playlist_cover_changed (Playlist playlist);
         public signal void thumbnail_changed (Music music, Gdk.Paintable paintable);
 
         public Application () {

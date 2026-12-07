@@ -61,6 +61,10 @@ namespace G4 {
             }
         }
 
+        public void reset_cover_key () {
+            _cover_key = null;
+        }
+
         public inline string get_artist_and_title () {
             return artist == UNKNOWN_ARTIST ? title : @"$artist - $title";
         }

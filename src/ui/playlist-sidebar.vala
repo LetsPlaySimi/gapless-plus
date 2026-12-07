@@ -69,6 +69,7 @@ namespace G4 {
 
             app.music_library_changed.connect ((external) => reload_playlists ());
             app.playlist_added.connect ((playlist) => reload_playlists ());
+            app.playlist_cover_changed.connect ((playlist) => reload_playlists ());
             reload_playlists ();
         }
 
@@ -259,14 +260,7 @@ namespace G4 {
             var subtitle = (Gtk.Label) ((!) title.get_next_sibling ());
             var badge = (!) box.get_last_child ();
             var icon = (Gtk.Image) ((!) box.get_first_child ());
-            var texture = load_preview_texture (playlist.list_uri);
-            if (texture != null) {
-                icon.paintable = (!) texture;
-                icon.pixel_size = 44;
-            } else {
-                icon.icon_name = "view-list-symbolic";
-                icon.pixel_size = 24;
-            }
+            bind_cover (item, icon, playlist);
 
             title.label = playlist.title;
             var count = (int) playlist.length;
@@ -282,36 +276,33 @@ namespace G4 {
 
         /*  ---- preview images ---- */
 
-        private HashTable<string, Gdk.Texture> _textures = new HashTable<string, Gdk.Texture> (str_hash, str_equal);
-
-        private Gdk.Texture? load_preview_texture (string list_uri) {
-            var image = find_playlist_image (list_uri);
-            if (image == null)
-                return null;
-            var file = (!) image;
-            var key = file.get_uri ();
-            try {
-                var info = file.query_info (FileAttribute.TIME_MODIFIED, FileQueryInfoFlags.NONE);
-                var mtime = info.get_modification_date_time ();
-                key += "#" + (mtime != null ? ((!) mtime).to_unix ().to_string () : "0");
-            } catch (Error e) {
+        //  Same cover as everywhere else: the custom preview image if the user set one,
+        //  otherwise the default cover of the playlist (as in base Gapless).
+        private void bind_cover (Gtk.ListItem item, Gtk.Image icon, Playlist playlist) {
+            var thumbnailer = _app.thumbnailer;
+            icon.pixel_size = 44;
+            var paintable = thumbnailer.find (playlist, Thumbnailer.ICON_SIZE);
+            if (paintable != null) {
+                icon.paintable = (!) paintable;
+                return;
             }
-            Gdk.Texture? texture = _textures[key];
-            if (texture == null) {
-                var path = file.get_path ();
-                if (path == null)
-                    return null;
-                try {
-                    var size = 44 * scale_factor;
-                    var pixbuf = new Gdk.Pixbuf.from_file_at_scale ((!) path, size, size, true);
-                    texture = Gdk.Texture.for_pixbuf (pixbuf);
-                    _textures[key] = (!) texture;
-                } catch (Error e) {
-                    warning ("Load playlist image %s: %s", (!) path, e.message);
-                    return null;
+            icon.clear ();
+            icon.pixel_size = 44;
+            thumbnailer.load_async.begin (playlist, Thumbnailer.ICON_SIZE, (obj, res) => {
+                var paintable2 = thumbnailer.load_async.end (res);
+                //  The row can be reused for another playlist while the cover is loading
+                if (paintable2 != null && item.item == playlist) {
+                    icon.paintable = (!) paintable2;
+                } else if (paintable2 == null) {
+                    //  Another list is loading the same cover right now, take it from the cache soon
+                    Timeout.add (300, () => {
+                        var cached = thumbnailer.find (playlist, Thumbnailer.ICON_SIZE);
+                        if (cached != null && item.item == playlist)
+                            icon.paintable = (!) cached;
+                        return false;
+                    });
                 }
-            }
-            return texture;
+            });
         }
 
         /*  ---- context menu ---- */
@@ -486,6 +477,8 @@ namespace G4 {
             });
             if (error != null)
                 show_toast (_("Cannot set the preview image: %s").printf ((!) error));
+            playlist.update_custom_image ();
+            _app.playlist_cover_changed (playlist);
             reload_playlists ();
         }
 
@@ -498,10 +491,12 @@ namespace G4 {
             } catch (Error e) {
                 show_toast (e.message);
             }
+            ((!) playlist).update_custom_image ();
+            _app.playlist_cover_changed ((!) playlist);
             reload_playlists ();
         }
 
-        private static async File? show_open_image_dialog (Gtk.Window? parent, Gtk.FileFilter filter) {
+        public static async File? show_open_image_dialog (Gtk.Window? parent, Gtk.FileFilter filter) {
 #if GTK_4_10
             var filters = new ListStore (typeof (Gtk.FileFilter));
             filters.append (filter);

@@ -132,6 +132,7 @@ namespace G4 {
             app.music_changed.connect (on_music_changed);
             app.music_library_changed.connect (on_music_library_changed);
             app.playlist_added.connect (on_playlist_added);
+            app.playlist_cover_changed.connect (on_playlist_cover_changed);
             app.thumbnail_changed.connect (on_thumbnail_changed);
 
             var settings = app.settings;
@@ -414,27 +415,39 @@ namespace G4 {
 
             var icon_name = (album is Playlist) ? "x-office-document-symbolic" : (album_mode ? "media-optical-cd-audio-symbolic" : "avatar-default-symbolic");
             var title = (album_mode ? album?.title : artist?.title) ?? "";
-            var header = create_title_bar (title, icon_name, album as Playlist);
-            mlist.prepend (header);
-
             var stack = artist_mode ? _artist_stack : playlist_mode ? _playlist_stack : _album_stack;
-            var back_btn = new Gtk.Button.from_icon_name ("go-previous-symbolic");
-            back_btn.tooltip_text = _("Back");
-            back_btn.clicked.connect (stack.pop);
-            header.prepend (back_btn);
+            if (playlist_mode) {
+                var playlist = (Playlist) album;
+                var plist_header = new PlaylistHeader (_app, playlist);
+                plist_header.back.connect (stack.pop);
+                plist_header.play.connect (() => open_page (build_library_uri (null, playlist), true));
+                plist_header.shuffle.connect (() => open_page (build_library_uri (null, playlist), true, true));
+                var menu = create_menu_for_album (playlist) as Menu;
+                menu?.remove (0); // Play
+                plist_header.set_more_menu (menu);
+                mlist.prepend (plist_header);
+            } else {
+                var header = create_title_bar (title, icon_name, null);
+                mlist.prepend (header);
 
-            var key_length = album?.album_key?.length ?? 0;
-            if (artist_mode || key_length > 0) {
-                var split_btn = new Adw.SplitButton ();
-                split_btn.icon_name = "media-playback-start-symbolic";
-                split_btn.tooltip_text = _("Play");
-                split_btn.clicked.connect (() => open_page (build_library_uri (artist, album), true));
-                if (artist != null)
-                    split_btn.menu_model = (album == null || album is Playlist) ? create_menu_for_artist ((!)artist) : create_menu_for_album ((!)album);
-                else if (album != null)
-                    split_btn.menu_model = create_menu_for_album ((!)album);
-                (split_btn.menu_model as Menu)?.remove (0); // Play
-                header.append (split_btn);
+                var back_btn = new Gtk.Button.from_icon_name ("go-previous-symbolic");
+                back_btn.tooltip_text = _("Back");
+                back_btn.clicked.connect (stack.pop);
+                header.prepend (back_btn);
+
+                var key_length = album?.album_key?.length ?? 0;
+                if (artist_mode || key_length > 0) {
+                    var split_btn = new Adw.SplitButton ();
+                    split_btn.icon_name = "media-playback-start-symbolic";
+                    split_btn.tooltip_text = _("Play");
+                    split_btn.clicked.connect (() => open_page (build_library_uri (artist, album), true));
+                    if (artist != null)
+                        split_btn.menu_model = create_menu_for_artist ((!)artist);
+                    else if (album != null)
+                        split_btn.menu_model = create_menu_for_album ((!)album);
+                    (split_btn.menu_model as Menu)?.remove (0); // Play
+                    header.append (split_btn);
+                }
             }
 
             if (stack.animate_transitions && stack.visible_child == _current_list)
@@ -600,6 +613,17 @@ namespace G4 {
             }
         }
 
+        private void on_playlist_cover_changed (Playlist playlist) {
+            //  Let the playlist cells bind again, so they show the new cover
+            var store = _playlist_list.data_store;
+            for (uint i = 0; i < store.get_n_items (); i++) {
+                if (store.get_item (i) == playlist) {
+                    store.items_changed (i, 1, 1);
+                    break;
+                }
+            }
+        }
+
         private void on_playlist_added (Playlist playlist) {
             var list = _playlist_stack.visible_child as MusicList;
             var node = list?.music_node;
@@ -744,6 +768,392 @@ namespace G4 {
         } else if (text.ascii_ncasecmp ("title:", 6) == 0) {
             mode = SearchMode.TITLE;
             text = text.substring (6);
+        }
+    }
+
+    /**
+     * Header of an opened playlist, laid out like Spotify: the cover on the left, and beside it
+     * the big title, the number of songs with their total length, and the buttons for play,
+     * shuffle, loop, adding songs and editing the playlist.
+     */
+    public class PlaylistHeader : Gtk.Box {
+        private const int COVER_SIZE = 150;
+
+        private Application _app;
+        private Playlist _playlist;
+        private Gtk.Image _cover = new Gtk.Image ();
+        private Gtk.Label _title = new Gtk.Label ("");
+        private Gtk.Label _info = new Gtk.Label ("");
+        private Gtk.Button _add_btn = new Gtk.Button.from_icon_name ("list-add-symbolic");
+        private Gtk.Button _edit_btn = new Gtk.Button.from_icon_name ("document-edit-symbolic");
+        private Gtk.MenuButton _more_btn = new Gtk.MenuButton ();
+        private uint _generation = 0;
+
+        public signal void back ();
+        public signal void play ();
+        public signal void shuffle ();
+
+        public PlaylistHeader (Application app, Playlist playlist) {
+            Object (orientation: Gtk.Orientation.VERTICAL, spacing: 8);
+            margin_top = 6;
+            margin_bottom = 12;
+            margin_start = 12;
+            margin_end = 12;
+            _app = app;
+            _playlist = playlist;
+
+            var back_btn = new Gtk.Button.from_icon_name ("go-previous-symbolic");
+            back_btn.tooltip_text = _("Back");
+            back_btn.halign = Gtk.Align.START;
+            back_btn.add_css_class ("flat");
+            back_btn.clicked.connect (() => back ());
+            append (back_btn);
+
+            _cover.pixel_size = COVER_SIZE;
+            _cover.valign = Gtk.Align.END;
+            _cover.overflow = Gtk.Overflow.HIDDEN;
+            _cover.add_css_class ("card");
+
+            _title.xalign = 0;
+            _title.hexpand = true;
+            _title.wrap = true;
+            _title.wrap_mode = Pango.WrapMode.WORD_CHAR;
+            _title.lines = 2;
+            _title.ellipsize = Pango.EllipsizeMode.END;
+            var attrs = new Pango.AttrList ();
+            attrs.insert (Pango.attr_scale_new (2.4));
+            attrs.insert (Pango.attr_weight_new (Pango.Weight.HEAVY));
+            _title.attributes = attrs;
+
+            _info.xalign = 0;
+            _info.wrap = true;
+            _info.add_css_class ("dim-label");
+
+            var play_btn = new Gtk.Button.from_icon_name ("media-playback-start-symbolic");
+            play_btn.tooltip_text = _("Play");
+            play_btn.add_css_class ("circular");
+            play_btn.add_css_class ("suggested-action");
+            play_btn.set_size_request (52, 52);
+            play_btn.valign = Gtk.Align.CENTER;
+            play_btn.clicked.connect (() => play ());
+
+            var shuffle_btn = new Gtk.Button.from_icon_name ("media-playlist-shuffle-symbolic");
+            shuffle_btn.tooltip_text = _("Shuffle");
+            shuffle_btn.clicked.connect (() => shuffle ());
+
+            var loop_btn = new Gtk.ToggleButton ();
+            loop_btn.icon_name = "media-playlist-repeat-song-symbolic";
+            /* Translators: single loop the current music */
+            loop_btn.tooltip_text = _("Single Loop");
+            app.bind_property ("single-loop", loop_btn, "active", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
+
+            _add_btn.tooltip_text = _("Add Songs");
+            _add_btn.clicked.connect (() => add_songs.begin ());
+
+            _edit_btn.tooltip_text = _("Edit Playlist Details");
+            _edit_btn.clicked.connect (show_edit_dialog);
+
+            _more_btn.icon_name = "view-more-symbolic";
+            _more_btn.visible = false;
+
+            var controls = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            controls.margin_top = 8;
+            controls.append (play_btn);
+            foreach (var button in new Gtk.Widget[] { shuffle_btn, loop_btn, _add_btn, _edit_btn, _more_btn }) {
+                button.valign = Gtk.Align.CENTER;
+                button.add_css_class ("flat");
+                controls.append (button);
+            }
+
+            var texts = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
+            texts.hexpand = true;
+            texts.valign = Gtk.Align.END;
+            texts.append (_title);
+            texts.append (_info);
+            texts.append (controls);
+
+            var hero = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 20);
+            hero.append (_cover);
+            hero.append (texts);
+            append (hero);
+
+            update ();
+
+            var added_id = app.playlist_added.connect (on_playlist_changed);
+            var cover_id = app.playlist_cover_changed.connect (on_playlist_changed);
+            destroy.connect (() => {
+                app.disconnect (added_id);
+                app.disconnect (cover_id);
+            });
+        }
+
+        public void set_more_menu (MenuModel? menu) {
+            if (menu != null)
+                _more_btn.menu_model = (!) menu;
+            _more_btn.visible = menu != null;
+        }
+
+        private void on_playlist_changed (Playlist playlist) {
+            if (strcmp (playlist.list_uri, _playlist.list_uri) == 0) {
+                _playlist = playlist;
+                update ();
+            }
+        }
+
+        private void update () {
+            var playlist = _playlist;
+            var saved = playlist.list_uri.length > 0;
+            _add_btn.visible = saved;
+            _edit_btn.visible = saved;
+            _title.label = playlist.title;
+            _title.tooltip_text = playlist.title;
+
+            //  number of songs now, the total length follows when it is known
+            var count = (int) playlist.length;
+            var text = ngettext ("%d song", "%d songs", count).printf (count);
+            _info.label = text;
+            var generation = ++_generation;
+            var uris = new GenericArray<string> (playlist.items.length);
+            foreach (var music in playlist.items) {
+                if (music.uri.has_prefix ("file://"))
+                    uris.add (music.uri);
+            }
+            var lengths = SongLengths.get_default ();
+            lengths.total_seconds.begin (uris, (obj, res) => {
+                var seconds = lengths.total_seconds.end (res);
+                if (generation == _generation && seconds > 0)
+                    _info.label = text + " • " + format_length (seconds);
+            });
+
+            //  the custom preview image if there is one, otherwise the default cover as in base Gapless
+            var thumbnailer = _app.thumbnailer;
+            var paintable = thumbnailer.find (playlist, Thumbnailer.GRID_SIZE);
+            if (paintable != null) {
+                _cover.paintable = (!) paintable;
+                return;
+            }
+            _cover.clear ();
+            _cover.pixel_size = COVER_SIZE;
+            thumbnailer.load_async.begin (playlist, Thumbnailer.GRID_SIZE, (obj, res) => {
+                var loaded = thumbnailer.load_async.end (res);
+                if (loaded != null && generation == _generation) {
+                    _cover.paintable = (!) loaded;
+                } else if (loaded == null) {
+                    //  another list is loading the same cover right now, take it from the cache soon
+                    Timeout.add (300, () => {
+                        var cached = thumbnailer.find (playlist, Thumbnailer.GRID_SIZE);
+                        if (cached != null && generation == _generation)
+                            _cover.paintable = (!) cached;
+                        return false;
+                    });
+                }
+            });
+        }
+
+        private static string format_length (int seconds) {
+            var hours = seconds / 3600;
+            var minutes = (seconds % 3600) / 60;
+            if (hours > 0)
+                return _("%d hr %d min").printf (hours, minutes);
+            return _("%d min %d sec").printf (minutes, seconds % 60);
+        }
+
+        /*  ---- add songs ---- */
+
+        private async void add_songs () {
+            var files = yield choose_songs (get_root () as Gtk.Window);
+            if (files.length == 0)
+                return;
+            var playlist = _playlist;
+            var loaded = new GenericArray<Music> (files.length);
+            yield _app.loader.load_files_async (files, loaded, false, false);
+            var before = playlist.length;
+            foreach (var music in loaded)
+                playlist.add_music (music);
+            if (playlist.length > before)
+                yield _app.add_playlist_to_file_async (playlist, false);
+        }
+
+        private static async File[] choose_songs (Gtk.Window? parent) {
+            var filter = new Gtk.FileFilter ();
+            filter.name = _("Music Files");
+            filter.add_mime_type ("audio/*");
+            File[] result = {};
+#if GTK_4_10
+            var filters = new ListStore (typeof (Gtk.FileFilter));
+            filters.append (filter);
+            var dialog = new Gtk.FileDialog ();
+            dialog.title = _("Add Songs");
+            dialog.filters = filters;
+            dialog.set_default_filter (filter);
+            dialog.modal = true;
+            try {
+                //  declared nullable or not, depending on the GTK version
+                ListModel? list = yield dialog.open_multiple (parent, null);
+                if (list != null) {
+                    var model = (!) list;
+                    for (var i = 0; i < model.get_n_items (); i++) {
+                        var file = model.get_item (i) as File;
+                        if (file != null)
+                            result += (!) file;
+                    }
+                }
+            } catch (Error e) {
+            }
+            return result;
+#else
+            var chooser = new Gtk.FileChooserNative (_("Add Songs"), parent, Gtk.FileChooserAction.OPEN, null, null);
+            chooser.modal = true;
+            chooser.select_multiple = true;
+            chooser.add_filter (filter);
+            chooser.response.connect ((id) => {
+                if (id == Gtk.ResponseType.ACCEPT) {
+                    var list = chooser.get_files ();
+                    for (var i = 0; i < list.get_n_items (); i++) {
+                        var file = list.get_item (i) as File;
+                        if (file != null)
+                            result += (!) file;
+                    }
+                }
+                Idle.add (choose_songs.callback);
+            });
+            chooser.show ();
+            yield;
+            return result;
+#endif
+        }
+
+        /*  ---- edit name and preview image ---- */
+
+        private void show_edit_dialog () {
+            var playlist = _playlist;
+            var dialog = new Adw.MessageDialog (get_root () as Gtk.Window, _("Edit Playlist Details"), null);
+
+            var entry = new Gtk.Entry ();
+            entry.text = playlist.title;
+            entry.placeholder_text = _("Playlist name");
+            entry.activates_default = true;
+
+            var choose_btn = new Gtk.Button.with_label (_("Choose Preview Image…"));
+            choose_btn.clicked.connect (() => choose_image.begin (playlist));
+            var remove_btn = new Gtk.Button.with_label (_("Remove Preview Image"));
+            remove_btn.sensitive = find_playlist_image (playlist.list_uri) != null;
+            remove_btn.clicked.connect (() => {
+                try {
+                    remove_playlist_image (playlist.list_uri);
+                } catch (Error e) {
+                    Window.get_default ()?.show_toast (e.message);
+                }
+                image_changed (playlist);
+                remove_btn.sensitive = false;
+            });
+            var image_row = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
+            image_row.homogeneous = true;
+            image_row.append (choose_btn);
+            image_row.append (remove_btn);
+
+            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 12);
+            box.append (entry);
+            box.append (image_row);
+            dialog.set_extra_child (box);
+            dialog.add_response ("cancel", _("_Cancel"));
+            dialog.add_response ("save", _("_Save"));
+            dialog.set_response_appearance ("save", Adw.ResponseAppearance.SUGGESTED);
+            dialog.default_response = "save";
+            dialog.close_response = "cancel";
+            dialog.response.connect ((response) => {
+                var title = entry.text.strip ();
+                if (response != "save" || title.length == 0 || title == playlist.title)
+                    return;
+                _app.rename_playlist_async.begin (playlist, title, (obj, res) => {
+                    if (!_app.rename_playlist_async.end (res))
+                        Window.get_default ()?.show_toast (_("Cannot rename the playlist"));
+                });
+            });
+            dialog.present ();
+            entry.grab_focus ();
+        }
+
+        private async void choose_image (Playlist playlist) {
+            var filter = new Gtk.FileFilter ();
+            filter.name = _("Images");
+            filter.add_mime_type ("image/jpeg");
+            filter.add_mime_type ("image/png");
+            filter.add_mime_type ("image/webp");
+            var source = yield PlaylistSidebar.show_open_image_dialog (get_root () as Gtk.Window, filter);
+            if (source == null)
+                return;
+            var uri = playlist.list_uri;
+            var src = (!) source;
+            string? error = null;
+            yield run_void_async (() => {
+                try {
+                    set_playlist_image (uri, src);
+                } catch (Error e) {
+                    error = e.message;
+                }
+            });
+            if (error != null)
+                Window.get_default ()?.show_toast (_("Cannot set the preview image: %s").printf ((!) error));
+            image_changed (playlist);
+        }
+
+        private void image_changed (Playlist playlist) {
+            playlist.update_custom_image ();
+            _app.playlist_cover_changed (playlist);
+        }
+    }
+
+    /** Song lengths are not stored in the music library, so they are read once and remembered. */
+    public class SongLengths : Object {
+        private static SongLengths? _instance = null;
+
+        public static SongLengths get_default () {
+            if (_instance == null)
+                _instance = new SongLengths ();
+            return (!) _instance;
+        }
+
+        private HashTable<string, int> _seconds = new HashTable<string, int> (str_hash, str_equal);
+
+        public async int total_seconds (GenericArray<string> uris) {
+            return yield run_async<int> (() => {
+                var total = 0;
+                foreach (var uri in uris) {
+                    var seconds = -1;
+                    lock (_seconds) {
+                        if (_seconds.contains (uri))
+                            seconds = _seconds[uri];
+                    }
+                    if (seconds < 0) {
+                        seconds = read_seconds (uri);
+                        lock (_seconds) {
+                            _seconds[uri] = seconds;
+                        }
+                    }
+                    total += seconds;
+                }
+                return total;
+            });
+        }
+
+        //  Pause a playbin on the file until it is ready, then ask it for the duration
+        private static int read_seconds (string uri) {
+            var playbin0 = Gst.ElementFactory.make ("playbin", null);
+            var audio_sink = Gst.ElementFactory.make ("fakesink", null);
+            var video_sink = Gst.ElementFactory.make ("fakesink", null);
+            if (playbin0 == null || audio_sink == null || video_sink == null)
+                return 0;
+            var playbin = (!) playbin0;
+            playbin.set ("uri", uri, "audio-sink", (!) audio_sink, "video-sink", (!) video_sink, null);
+            playbin.set_state (Gst.State.PAUSED);
+            var bus = playbin.get_bus ();
+            if (bus != null)
+                ((!) bus).timed_pop_filtered (5 * Gst.SECOND, Gst.MessageType.ASYNC_DONE | Gst.MessageType.ERROR);
+            int64 duration = 0;
+            playbin.query_duration (Gst.Format.TIME, out duration);
+            playbin.set_state (Gst.State.NULL);
+            return duration > 0 ? (int) (duration / Gst.SECOND) : 0;
         }
     }
 }

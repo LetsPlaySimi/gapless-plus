@@ -242,6 +242,36 @@ namespace G4 {
                 has_cover = true;
                 uri = items[0].uri;
             }
+            update_custom_image ();
+        }
+
+        /**
+         * The preview image the user chose for this playlist, or null. Without it the playlist
+         * shows the same cover as in base Gapless (the cover of its songs, or the text placeholder).
+         */
+        public string? image_uri = null;
+
+        public void update_custom_image () {
+            var image = find_playlist_image (list_uri);
+            if (image == null) {
+                if (image_uri != null) {
+                    image_uri = null;
+                    reset_cover_key ();
+                }
+                return;
+            }
+            var file = (!) image;
+            var key = file.get_uri ();
+            try {
+                var info = file.query_info (FileAttribute.TIME_MODIFIED, FileQueryInfoFlags.NONE);
+                var mtime = info.get_modification_date_time ();
+                key += "#" + (mtime != null ? ((!) mtime).to_unix ().to_string () : "0");
+            } catch (Error e) {
+            }
+            image_uri = file.get_uri ();
+            has_cover = true;
+            //  A separate cache key, so it never mixes up with the cover of the first song
+            cover_key = "playlist-image:" + key;
         }
 
         public void set_list_uri (string uri) {
