@@ -119,4 +119,17 @@
 			<path d="M13.309 80.64 60.664 128H81.88l-47.36-47.36zm42.421 0L103.094 128h21.215L76.945 80.64zm42.43 0L128 110.48V89.27l-8.629-8.63zM0 88.548v21.215L18.238 128h21.215zm0 0" />
 		</g>
 	</g>
+	<!-- Gapless+ plus badge -->
+	<linearGradient id="plus-badge-bg" gradientUnits="userSpaceOnUse" x1="31" y1="71" x2="31" y2="123">
+		<stop offset="0" stop-color="#ffffff" />
+		<stop offset="1" stop-color="#deddda" />
+	</linearGradient>
+	<linearGradient id="plus-badge-fg" gradientUnits="userSpaceOnUse" x1="31" y1="83" x2="31" y2="111">
+		<stop offset="0" stop-color="#33d17a" />
+		<stop offset="1" stop-color="#1c8a50" />
+	</linearGradient>
+	<circle cx="31" cy="100" r="26" fill="#241f31" fill-opacity=".3" />
+	<circle cx="31" cy="97" r="26" fill="url(#plus-badge-bg)" />
+	<path d="M31 71a26 26 0 0 1 25.9 23.5A26 26 0 0 0 31 73 26 26 0 0 0 5.1 94.5 26 26 0 0 1 31 71z" fill="#fff" fill-opacity=".6" />
+	<path d="M26 84h10c1.1 0 2 .9 2 2v9h9c1.1 0 2 .9 2 2v0 6c0 1.1-.9 2-2 2h-9v9c0 1.1-.9 2-2 2H26c-1.1 0-2-.9-2-2v-9h-9c-1.1 0-2-.9-2-2v-6c0-1.1.9-2 2-2h9v-9c0-1.1.9-2 2-2z" fill="url(#plus-badge-fg)" />
 </svg>

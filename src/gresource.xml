@@ -6,5 +6,8 @@
     <file>gtk/play-panel.ui</file>
     <file>gtk/preferences.ui</file>
     <file>gtk/store-panel.ui</file>
+    <!-- icons that themes may lack; GtkApplication looks them up under <base path>/icons -->
+    <file alias="icons/scalable/actions/queue-symbolic.svg">gtk/icons/queue-symbolic.svg</file>
+    <file alias="icons/scalable/actions/queue-drag-handle-symbolic.svg">gtk/icons/queue-drag-handle-symbolic.svg</file>
   </gresource>
 </gresources>

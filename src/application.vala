@@ -36,6 +36,11 @@ namespace G4 {
         public override void startup () {
             base.startup ();
 
+            //  Icons bundled in the resources (see gresource.xml), for names that icon themes may lack
+            var display = Gdk.Display.get_default ();
+            if (display != null)
+                Gtk.IconTheme.get_for_display ((!)display).add_resource_path ("/com/github/neithern/g4music/icons");
+
             //  Must load tag cache after the app register (GLib init), to make sort works
             _loader.load_tag_cache ();
 
@@ -380,6 +385,36 @@ namespace G4 {
                 update_current_item ();
             }
             return changed;
+        }
+
+        /**
+         * Remove one song from the play queue. The playing song is left alone.
+         */
+        public bool remove_from_queue (Music music) {
+            uint position = -1;
+            if (music != _current_music && _music_queue.find (music, out position)) {
+                _music_queue.remove (position);
+                list_modified = true;
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * Remove every song that comes after the playing one ("Clear queue" on Spotify).
+         * Works on what is actually playing next, so songs hidden by a search filter stay.
+         */
+        public uint clear_upcoming_queue () {
+            var index = find_item_in_model (_current_list, _current_music, _current_index);
+            var count = _current_list.get_n_items ();
+            var arr = new GenericArray<Music> ();
+            for (var i = index + 1; i < (int) count; i++) {
+                arr.add ((Music) _current_list.get_item (i));
+            }
+            var removed = remove_items_from_store (_music_queue, arr);
+            if (removed > 0)
+                list_modified = true;
+            return removed;
         }
 
         public async void load_music_folder_async () {

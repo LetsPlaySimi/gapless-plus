@@ -30,6 +30,7 @@ namespace G4 {
     public const string ACTION_SELECT = "select";
     public const string ACTION_TOGGLE_SEARCH = "toggle-search";
     public const string ACTION_TOGGLE_PLAYLISTS = "toggle-playlists";
+    public const string ACTION_TOGGLE_QUEUE = "toggle-queue";
     public const string ACTION_SYNC = "sync";
     public const string ACTION_DISCORD = "discord-settings";
     public const string ACTION_SERVER = "server-settings";
@@ -87,6 +88,7 @@ namespace G4 {
             ActionShortKey[] win_keys = {
                 { ACTION_SAVE_LIST, "<primary>s" },
                 { ACTION_TOGGLE_SEARCH, "<primary>f" },
+                { ACTION_TOGGLE_QUEUE, "<primary>u" },
             };
             foreach (var item in win_keys) {
                 app.set_accels_for_action (ACTION_WIN + item.name, {item.key});

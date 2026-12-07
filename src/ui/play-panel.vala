@@ -11,6 +11,10 @@ namespace G4 {
         [GtkChild]
         private unowned Gtk.Box music_box;
         [GtkChild]
+        private unowned Gtk.Stack content_stack;
+        [GtkChild]
+        private unowned Gtk.ToggleButton queue_btn;
+        [GtkChild]
         private unowned Gtk.Image music_cover;
         [GtkChild]
         private unowned StableLabel music_album;
@@ -22,6 +26,7 @@ namespace G4 {
         private unowned Gtk.Label initial_label;
 
         private PlayBar _play_bar = new PlayBar ();
+        private QueuePanel? _queue_panel = null;
 
         private Application _app;
         private double _degrees_per_second = 360 / 20; // 20s per lap
@@ -39,7 +44,13 @@ namespace G4 {
 
             _play_bar.halign = Gtk.Align.FILL;
             _play_bar.position_seeked.connect (on_position_seeked);
-            music_box.append (_play_bar);
+            //  the play bar stays visible under both the cover and the queue
+            append (_play_bar);
+
+            //  the queue replaces the cover while it is shown, like the queue view of Spotify
+            _queue_panel = new QueuePanel (app);
+            content_stack.add_named ((!)_queue_panel, "queue");
+            queue_btn.toggled.connect (() => content_stack.visible_child_name = queue_btn.active ? "queue" : "playing");
 
             leaflet.bind_property ("folded", back_btn, "visible", BindingFlags.SYNC_CREATE);
 
@@ -77,6 +88,15 @@ namespace G4 {
             var settings = app.settings;
             settings.bind ("rotate-cover", this, "rotate-cover", SettingsBindFlags.DEFAULT);
             settings.bind ("show-peak", this, "show-peak", SettingsBindFlags.DEFAULT);
+        }
+
+        public bool show_queue {
+            get {
+                return queue_btn.active;
+            }
+            set {
+                queue_btn.active = value;
+            }
         }
 
         public bool rotate_cover {

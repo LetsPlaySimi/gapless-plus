@@ -40,6 +40,7 @@ namespace G4 {
                 { ACTION_SELECT, start_select },
                 { ACTION_TOGGLE_SEARCH, toggle_search },
                 { ACTION_TOGGLE_PLAYLISTS, toggle_playlists },
+                { ACTION_TOGGLE_QUEUE, toggle_queue },
                 { ACTION_SYNC, start_sync },
                 { ACTION_DISCORD, show_discord_settings },
                 { ACTION_SERVER, show_server_settings },
@@ -333,6 +334,13 @@ namespace G4 {
         private void toggle_playlists () {
             var settings = ((Application) application).settings;
             settings.set_boolean ("show-playlist-sidebar", !settings.get_boolean ("show-playlist-sidebar"));
+        }
+
+        private void toggle_queue () {
+            _play_panel.show_queue = !_play_panel.show_queue;
+            if (_play_panel.show_queue && _leaflet.folded) {
+                _leaflet.push ();
+            }
         }
 
         private void show_server_settings () {

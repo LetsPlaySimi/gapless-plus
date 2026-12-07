@@ -16,6 +16,7 @@ src/ui/playlist-dialog.vala
 src/ui/playlist-sidebar.vala
 src/utils/playlist-share.vala
 src/ui/preferences.vala
+src/ui/queue-panel.vala
 src/ui/store-panel.vala
 src/ui/taglist-dialog.vala
 src/ui/volume-button.vala

@@ -22,6 +22,7 @@ sources = [
   'ui/playlist-dialog.vala',
   'ui/playlist-sidebar.vala',
   'ui/preferences.vala',
+  'ui/queue-panel.vala',
   'ui/stable-label.vala',
   'ui/store-panel.vala',
   'ui/sync-dialogs.vala',
