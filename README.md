@@ -1,7 +1,16 @@
+<img align="left" alt="Project logo" src="data/icons/hicolor/scalable/apps/app.svg" width="96" />
+
 # Gapless+
 
 Gapless+ is a fork of [Gapless](https://github.com/neithern/g4music) (GPL-3.0-or-later) with a
 Spotify-style library layout and server sync. All original credit goes to the Gapless authors.
+
+<br clear="left" />
+
+- [What is new](#what-is-new)
+- [Discord status](#discord-status)
+- [Install and build](#install-and-build): [Debian / Ubuntu](#debian--ubuntu), [NixOS / Nix](#nixos--nix), [FreeBSD](#freebsd)
+- [About Gapless](#about-gapless)
 
 ## What is new
 
@@ -18,12 +27,30 @@ Spotify-style library layout and server sync. All original credit goes to the Ga
       All files go into one folder, and the `.m3u` in it refers to the songs by their names in that folder.
       Songs that are not local files are not included.
     - **Delete…** moves the playlist file and its preview image to the trash. The songs stay.
+- **Playlist page header.** Opening a playlist shows its cover, title, number of songs and total length,
+  with these buttons:
+  - **Play / Pause.** Starts the playlist from the beginning. While a song of this playlist is loaded in the
+    player, the same button pauses and resumes it (it never starts over), and shows a pause icon while
+    the playlist is playing.
+  - **Random Play** toggle. When it is on, **Play** starts the playlist in random order. The toggle is
+    remembered after a restart. It only affects how the playlist is started: switching it while the playlist
+    plays does not reshuffle it.
+  - **Add Songs** and **Edit Playlist Details** (for saved playlists).
+  - a **⋮** menu with the other playlist actions (random play once, play next, add to queue, add to another
+    playlist, show the `.m3u` file, move it to the trash).
+- **Play queue panel.** The button in the player header, or `Ctrl+U`, swaps the cover for "Now playing" and
+  "Next in queue" while the play controls stay visible:
+  - click a song to play it; drag songs to reorder them (or `Alt+Up` / `Alt+Down` on the focused song)
+  - remove a song with its **×** button or the `Delete` key; **Clear** removes every song after the current one
+  - dropping songs from the library adds them at the drop position
 - **Server sync over SSH / SFTP / FTP** (main menu: *Server Settings…* and *Sync with Server*):
-  - default local folder is `/home/$USER/music`, changeable in Server Settings
+  - default local folder is `/home/$USER/music`, changeable in Server Settings. If that folder is empty and
+    your XDG music folder (usually `~/Music`) is not, the XDG folder is used instead.
   - after connecting, both folders are compared; new local files (music and playlists) are offered
     for upload, then new server files for download. Each time choose **Transfer All**,
     **Skip**, or tick files and **Transfer Selected**
-  - transport uses GIO/GVfs, so install `gvfs-backends` (on most GNOME systems it already is).
+  - transport uses GIO/GVfs, so GVfs with its network backends must be installed
+    (`gvfs-backends` on Debian/Ubuntu, `services.gvfs.enable = true;` on NixOS; most desktops have it already).
     Passwords are asked at connect time and never stored; SSH keys and the agent work.
 
 Missing files are synced as described above and nothing is deleted. Playlists (`.m3u`) are the exception
@@ -35,11 +62,11 @@ to "nothing is overwritten", because they can be edited on both sides:
   playlists, with a **Show Differences** view (red = only here, green = only on the server)
 - copies that differ only by their timestamp are not reported
 
-## Discord status ("Listening to …")
+## Discord status
 
-Main menu → *Discord Presence…* → switch *Show what I'm listening to* on. Keep the Discord desktop app running
-(native, Flatpak and Snap sockets are all detected). The song title and artist are shown with a progress bar,
-and the status is removed when you pause or stop. It only talks to Discord's local socket.
+Gapless+ can show a "Listening to …" status on Discord. Main menu → *Discord Presence…* → switch *Show what I'm listening to* on. Keep the Discord desktop app running
+(Discord installed natively, as a Flatpak or as a Snap is detected). The song title and artist are shown with a
+progress bar, and the status is removed when you pause or stop. It only talks to Discord's local socket.
 
 **For whoever builds/distributes Gapless+:** create one application at
 https://discord.com/developers/applications (its name is what Discord shows after "Listening to", its icon is
@@ -47,30 +74,97 @@ shown on the status) and build with its Application ID, so users need no Discord
 
     meson setup build -Ddiscord_client_id=123456789012345678
 
-(NixOS: `mesonFlags = [ "-Ddiscord_client_id=123456789012345678" ];` in `default.nix`.)
+(Nix: change the number in `mesonFlags` in `default.nix`, see [NixOS / Nix](#nixos--nix).)
 The ID is public, not a secret. Without it, each user pastes their own ID in the same dialog.
 
-## Build
+## Install and build
 
-    sudo apt install valac meson libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
-         libgstreamer-plugins-base1.0-dev libgstreamer-plugins-bad1.0-dev gvfs-backends
-    meson setup build && ninja -C build && sudo ninja -C build install
+Gapless+ is written in Vala and needs few dependencies: Vala, Meson, and the development packages of GTK 4,
+libadwaita and GStreamer. Get the code first:
 
----
+    git clone https://github.com/LetsPlaySimi/gapless-plus
+    cd gapless-plus
 
-<img align="left" alt="Project logo" src="data/icons/hicolor/scalable/apps/app.svg" />
+### Debian / Ubuntu
 
-# Gapless
-Play your music elegantly.
+    sudo apt install valac meson ninja-build libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
+         libgstreamer-plugins-base1.0-dev gettext desktop-file-utils \
+         gvfs-backends gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
+    meson setup build --buildtype=release
+    ninja -C build
+    sudo ninja -C build install
+
+`gvfs-backends` (server sync) and the GStreamer plugins (which audio formats can be played) are only needed to run it.
+
+### NixOS / Nix
+
+The repository has a `default.nix` that builds Gapless+ from this source, based on the `gapless` package of
+nixpkgs (so all dependencies come from nixpkgs). It needs a `nixpkgs` channel, as on a default NixOS install.
+
+**Build and try it** (compiles from source; the program ends up in `./result/bin/g4music`):
+
+    nix-build
+    ./result/bin/g4music
+
+**Install it for your user** (not declarative):
+
+    nix-env -if .
+
+**Install it with your NixOS configuration** (`configuration.nix`; with Home Manager put the package in
+`home.packages` instead):
+
+```nix
+{ pkgs, ... }:
+let
+  gapless-plus = import (builtins.fetchGit {
+    url = "https://github.com/LetsPlaySimi/gapless-plus";
+    ref = "master";
+    # rev = "<commit hash>";  # pin a commit to get the same build every time
+  }) { inherit pkgs; };
+in
+{
+  environment.systemPackages = [ gapless-plus ];
+
+  # GVfs is needed for the SFTP / FTP server sync
+  services.gvfs.enable = true;
+}
+```
+
+Then run `sudo nixos-rebuild switch`. The Discord application ID is set by `mesonFlags` in `default.nix`;
+change it there if you build your own copy.
+
+**Compile for development.** `nix-shell` opens a shell with Vala, Meson, GTK 4, libadwaita and GStreamer, and
+the usual Meson steps work inside it:
+
+    nix-shell
+    meson setup build
+    ninja -C build
+
+To start the program from the build folder instead of `./result`, its settings schema has to be compiled first:
+
+    glib-compile-schemas build/data
+    export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH:$XDG_DATA_DIRS"
+    GSETTINGS_SCHEMA_DIR=build/data ./build/src/g4music
+
+### FreeBSD
+
+    pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4
+
+then build as in the steps for [Debian / Ubuntu](#debian--ubuntu) (`meson setup build`, `ninja -C build`,
+`meson install -C build`).
+
+## About Gapless
 
 <img src="https://gitlab.gnome.org/neithern/screenshots/-/raw/main/g4music/window.png" width="1134"/>
 <img src="https://gitlab.gnome.org/neithern/screenshots/-/raw/main/g4music/albums.png" width="1134"/>
 <img src="https://gitlab.gnome.org/neithern/screenshots/-/raw/main/g4music/playing.png" width="462"/>
 <img src="https://gitlab.gnome.org/neithern/screenshots/-/raw/main/g4music/playlist.png" width="466"/>
 
+*(Screenshots of the original Gapless; Gapless+ has the sidebar and playlist pages described above.)*
+
 Gapless (AKA: G4Music) is a light weight music player written in GTK4, focuses on large music collection.
 
-## Features
+### Features
 - Supports most music file types, Samba and any other remote protocols (depends on GIO and GStreamer).
 - Fast loading and parsing thousands of music files in very few seconds, monitor local changes.
 - Low memory usage for large music collection with album covers (embedded and external), no thumbnail caches to store.
@@ -85,30 +179,6 @@ Gapless (AKA: G4Music) is a light weight music player written in GTK4, focuses o
 - Supports specified audio sink.
 - Supports MPRIS control.
 
-## Install from Flathub
-<a href="https://flathub.org/apps/com.github.neithern.g4music">
-<img src="https://flathub.org/assets/badges/flathub-badge-en.png" width="240"/></a>
-
-## Install from Snapcraft (unofficial)
-<a href="https://snapcraft.io/g4music">
-<img alt="Get it from the Snap Store" src="https://camo.githubusercontent.com/ab077b20ad9938c23fbdac223ab101df5ed27329bbadbe7f98bfd62d5808f0a7/68747470733a2f2f736e617063726166742e696f2f7374617469632f696d616765732f6261646765732f656e2f736e61702d73746f72652d626c61636b2e737667" data-canonical-src="https://snapcraft.io/static/images/badges/en/snap-store-black.svg" width="240" style="max-width: 100%;"> 
-
-## FreeBSD Dependencies
-
-```bash
-pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4
-```
-
-## How to build 
-It is written in Vala, simple and clean code, with few third-party dependencies:
-
-1. Clone the code from gitlab.
-2. Install vala, develop packages of gtk4, libadwaita, gstreamer.
-3. Run in the project directory:
-
-    `meson setup build --buildtype=release`
-
-    `meson install -C build`
-
-## Change Log
-Check the [release tags](https://gitlab.gnome.org/neithern/g4music/-/tags) for change log.
+### Change log
+Gapless+ changes are in this repository's commit history. For the changes of the original Gapless, check the
+[upstream release tags](https://gitlab.gnome.org/neithern/g4music/-/tags).
