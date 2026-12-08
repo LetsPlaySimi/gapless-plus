@@ -572,8 +572,9 @@ namespace G4 {
                         _current_list.activate_item (0);
                 }
                 if (_current_list.playable) {
+                    //  the queue ran out: go on with the next album/playlist, which is not added by hand
                     var playlist = _current_list.get_as_playlist ();
-                    _app.insert_to_queue (playlist);
+                    _app.insert_to_queue (playlist, -1, false, false);
                 }
             }
 
@@ -749,8 +750,9 @@ namespace G4 {
             if (_app.current_list == _current_list.filter_model) {
                 _app.current_item = index;
             } else if (_current_list.playable) {
+                //  songs added by hand stay in the queue, the songs of the previous playlist are replaced
                 var playlist = _current_list.get_as_playlist ();
-                _app.current_item = _app.insert_after_current (playlist) + index;
+                _app.start_playlist (playlist, index, _current_list.music_node?.title);
             }
             if (!_app.player.playing) {
                 _app.player.play ();

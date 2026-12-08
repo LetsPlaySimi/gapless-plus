@@ -221,7 +221,7 @@ namespace G4 {
         private bool on_file_dropped (Value value, double x, double y) {
             var files = get_dropped_files (value);
             var app = (Application) application;
-            app.open_files_async.begin (files, -1, app.current_music == null,
+            app.open_files_async.begin (files, -1, app.current_music == null, true,
                 (obj, res) => app.open_files_async.end (res));
             return true;
         }

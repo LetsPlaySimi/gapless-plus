@@ -14,6 +14,10 @@ namespace G4 {
         private MusicLoader _loader = new MusicLoader ();
         private Gtk.FilterListModel _current_list = new Gtk.FilterListModel (null, null);
         private ListStore _music_queue = new ListStore (typeof (Music));
+        //  Songs the user added to the queue by hand ("Next in queue"). Every other song of the queue was added
+        //  automatically when a playlist/album was started ("Next from ..."). Only meaningful after the playing song.
+        private GenericSet<Music> _manual_songs = new GenericSet<Music> (direct_hash, direct_equal);
+        private string? _queue_context = null;
         private StringBuilder _next_uri = new StringBuilder ();
         private GstPlayer _player = new GstPlayer ();
         private Settings _settings;
@@ -23,6 +27,7 @@ namespace G4 {
         private bool _window_inited = false;
 
         public signal void index_changed (int index, uint size);
+        public signal void queue_context_changed ();
         public signal void music_changed (Music? music);
         public signal void music_cover_parsed (Music music, Gdk.Pixbuf? cover, string? cover_uri);
         public signal void music_library_changed (bool external);
@@ -125,12 +130,14 @@ namespace G4 {
             var load_plist = initial && files.length == 0;
             var files_ref = load_plist ? new File[] { plist_file } : files;
             // 2.Load last playing queue if no other files to load
-            open_files_async.begin (files_ref, -1, files.length > 0, (obj, res) => {
+            open_files_async.begin (files_ref, -1, files.length > 0, !load_plist, (obj, res) => {
                 var ret = open_files_async.end (res);
                 if (ret) {
                     _list_modified = saved_modified;
-                    if (load_plist)
+                    if (load_plist) {
                         _loader.library.remove_playlist (plist_file.get_uri ());
+                        restore_manual_songs ();
+                    }
                 }
                 if (initial) {
                     // 3. Load music folder to build the library
@@ -204,6 +211,9 @@ namespace G4 {
                 return _current_music;
             }
             set {
+                //  a queued song that starts playing is consumed, like on Spotify
+                if (value != null && _manual_songs.length > 0)
+                    _manual_songs.remove ((!)value);
                 var playing = _current_music != null || _player.state == Gst.State.PLAYING;
                 if (_current_music != value || value == null) {
                     _current_music = value;
@@ -370,12 +380,73 @@ namespace G4 {
             return saved;
         }
 
-        public int insert_after_current (Playlist playlist) {
-            uint position = _current_index;
-            if (_current_music != null && _music_queue.find ((!)_current_music, out position)) {
-                position++;
+        /** Title of the playlist/album that the automatically added songs of the queue come from. */
+        public string? queue_context {
+            get {
+                return _queue_context;
             }
-            var changed = merge_items_to_store (_music_queue, playlist.items, ref position);
+        }
+
+        /** Was the song added to the queue by hand (as opposed to coming with the playing playlist)? */
+        public bool is_manually_queued (Music music) {
+            return _manual_songs.contains (music);
+        }
+
+        /** Start a playlist/album/artist and play its song at `index`.
+         *
+         * Like on Spotify, the songs that were added to the queue by hand stay (they play next),
+         * and every song that was added automatically by an earlier playlist is replaced by the songs of `playlist`.
+         */
+        public void start_playlist (Playlist playlist, int index = 0, string? context = null) {
+            var items = playlist.items;
+            if (items.length == 0)
+                return;
+            index = index.clamp (0, (int) items.length - 1);
+            var target = items[index];
+
+            //  the manually added songs that are still waiting; the one that is started now is played, not queued
+            var kept = new GenericArray<Music> ();
+            var kept_set = new GenericSet<Music> (direct_hash, direct_equal);
+            var count = _music_queue.get_n_items ();
+            for (var i = get_upcoming_start (); i < count; i++) {
+                var music = (Music) _music_queue.get_item (i);
+                if (music != target && _manual_songs.contains (music)) {
+                    kept.add (music);
+                    kept_set.add (music);
+                }
+            }
+
+            //  playlist (up to the started song), the manual songs, the rest of the playlist
+            var arr = new GenericArray<Music> (items.length + kept.length);
+            for (var i = 0; i < items.length; i++) {
+                if (i != index && kept_set.contains (items[i]))
+                    continue;
+                arr.add (items[i]);
+                if (i == index)
+                    kept.foreach ((music) => arr.add (music));
+            }
+
+            _manual_songs.remove_all ();
+            kept.foreach ((music) => _manual_songs.add (music));
+            _queue_context = context;
+            _music_queue.splice (0, count, (Object[]) arr.data);
+            list_modified = true;
+            queue_context_changed ();
+
+            var position = find_item_in_model (_current_list, target);
+            if (position != -1) {
+                current_item = position;
+            } else {
+                //  hidden by the search filter of the playing list
+                current_music = target;
+                update_current_item ();
+            }
+        }
+
+        /** Add songs right after the playing one, in front of the other manually added songs ("Play next"). */
+        public int insert_after_current (Playlist playlist) {
+            uint position = get_upcoming_start ();
+            var changed = insert_songs (playlist.items, ref position, true);
             list_modified |= changed;
             if (changed) {
                 update_current_item ();
@@ -383,8 +454,17 @@ namespace G4 {
             return (int) position;
         }
 
-        public bool insert_to_queue (Playlist playlist, uint position = -1, bool play_now = false) {
-            var changed = merge_items_to_store (_music_queue, playlist.items, ref position);
+        /**
+         * Add songs to the queue. `manual` songs go to the end of "Next in queue" (the manually added songs),
+         * others to the end of the automatically added songs. `position` is only a wish: the songs always stay
+         * in their own section.
+         */
+        public bool insert_to_queue (Playlist playlist, uint position = -1, bool play_now = false, bool manual = true) {
+            if (play_now && manual && position == -1) {
+                //  play it now, but keep the songs that were queued before
+                position = get_upcoming_start ();
+            }
+            var changed = insert_songs (playlist.items, ref position, manual);
             list_modified |= changed;
             if (play_now) {
                 current_item = (int) position;
@@ -402,6 +482,7 @@ namespace G4 {
             uint position = -1;
             if (music != _current_music && _music_queue.find (music, out position)) {
                 _music_queue.remove (position);
+                _manual_songs.remove (music);
                 list_modified = true;
                 return true;
             }
@@ -409,17 +490,21 @@ namespace G4 {
         }
 
         /**
-         * Remove every song that comes after the playing one ("Clear queue" on Spotify).
-         * Works on what is actually playing next, so songs hidden by a search filter stay.
+         * Remove the songs that were added to the queue by hand ("Clear queue" on Spotify).
+         * The songs that come with the playlist stay. Works on what is actually playing next,
+         * so songs hidden by a search filter stay too.
          */
         public uint clear_upcoming_queue () {
-            var index = find_item_in_model (_current_list, _current_music, _current_index);
+            var index = find_item_in_model (_current_list, _current_music, int.max (0, _current_index));
             var count = _current_list.get_n_items ();
             var arr = new GenericArray<Music> ();
             for (var i = index + 1; i < (int) count; i++) {
-                arr.add ((Music) _current_list.get_item (i));
+                var music = (Music) _current_list.get_item (i);
+                if (_manual_songs.contains (music))
+                    arr.add (music);
             }
             var removed = remove_items_from_store (_music_queue, arr);
+            arr.foreach ((music) => _manual_songs.remove (music));
             if (removed > 0)
                 list_modified = true;
             return removed;
@@ -431,6 +516,7 @@ namespace G4 {
             yield _loader.load_files_async (files, musics, false, false, _sort_mode);
             _store_external_changed = true;
             if (_music_queue.get_n_items () == 0) {
+                _manual_songs.remove_all ();
                 _music_queue.splice (0, _music_queue.get_n_items (), (Object[]) musics.data);
             } else {
                 on_music_library_changed (0, 1, 1);
@@ -442,10 +528,10 @@ namespace G4 {
             }
         }
 
-        public async bool open_files_async (File[] files, uint position = -1, bool play_now = false) {
+        public async bool open_files_async (File[] files, uint position = -1, bool play_now = false, bool manual = true) {
             var playlist = new Playlist ("");
             yield _loader.load_files_async (files, playlist.items);
-            return playlist.length > 0 && insert_to_queue (playlist, position, play_now || _current_music == null);
+            return playlist.length > 0 && insert_to_queue (playlist, position, play_now || _current_music == null, manual);
         }
 
         public void play_next () {
@@ -509,8 +595,10 @@ namespace G4 {
             }
             var file = get_playing_list_file ();
             var ret = yield run_async<bool> (() => save_playlist_file (file, uris, null, false), false, true);
-            if (ret)
+            if (ret) {
                 _list_modified = false;
+                save_manual_songs ();
+            }
             return ret;
         }
 
@@ -592,6 +680,7 @@ namespace G4 {
         private void on_music_found (GenericArray<Music> arr) {
             _store_external_changed = true;
             if (arr.length > 0) {
+                arr.foreach ((music) => _manual_songs.remove (music));
                 _music_queue.splice (_music_queue.get_n_items (), 0, (Object[]) arr.data);
             } else {
                 on_music_library_changed (0, 1, 1);
@@ -607,6 +696,7 @@ namespace G4 {
                     Source.remove (_pending_mic_handler);
                 _pending_mic_handler = run_idle_once (() => {
                     _pending_mic_handler = 0;
+                    normalize_queue ();
                     update_current_item ();
                 }, Priority.LOW);
             }
@@ -749,6 +839,140 @@ namespace G4 {
                     }
                 }
             }
+        }
+
+        /** Index in the queue of the first song after the playing one. */
+        private uint get_upcoming_start () {
+            if (_current_music == null)
+                return 0;
+            var count = (int) _music_queue.get_n_items ();
+            var index = find_item_in_model (_music_queue, _current_music, int.min (int.max (0, _current_index), count));
+            if (index == -1) {
+                //  right after start the playing song is only known by its uri
+                unowned var uri = ((!)_current_music).uri;
+                for (var i = 0; i < count; i++) {
+                    if (((Music) _music_queue.get_item (i)).uri == uri) {
+                        index = i;
+                        break;
+                    }
+                }
+            }
+            return index + 1;
+        }
+
+        /** The queue is: playing song, manually added songs, automatically added songs. This is where the latter start. */
+        private uint get_manual_end (uint start) {
+            var count = _music_queue.get_n_items ();
+            var end = start;
+            while (end < count && _manual_songs.contains ((Music) _music_queue.get_item (end)))
+                end++;
+            return end;
+        }
+
+        /**
+         * Put songs into the queue, in the section they belong to, and return their new position in `position`.
+         * A song that is already in the queue is moved. Returns false if nothing changed.
+         */
+        private bool insert_songs (GenericArray<Music> songs, ref uint position, bool manual) {
+            var start = get_upcoming_start ();
+            var end = get_manual_end (start);
+            var count = _music_queue.get_n_items ();
+            position = manual ? position.clamp (start, end) : position.clamp (end, count);
+
+            //  the songs that are moved leave their old place first, which shifts the target position
+            var moving = new GenericSet<Music> (direct_hash, direct_equal);
+            songs.foreach ((music) => moving.add (music));
+            uint before = 0;
+            for (var i = 0; i < position; i++) {
+                if (moving.contains ((Music) _music_queue.get_item (i)))
+                    before++;
+            }
+
+            //  set the flags first: the views read them when the store notifies them
+            songs.foreach ((music) => {
+                if (manual && music != _current_music)
+                    _manual_songs.add (music);
+                else
+                    _manual_songs.remove (music);
+            });
+
+            var first_pos = -1;
+            remove_items_from_store (_music_queue, songs, out first_pos);
+            position -= before;
+            position = uint.min (position, _music_queue.get_n_items ());
+            _music_queue.splice (position, 0, (Object[]) songs.data);
+            return !(songs.length == 1 && first_pos == (int) position);
+        }
+
+        /** Remember which songs of the saved queue were added by hand. */
+        private void save_manual_songs () {
+            var uris = new GenericArray<string> ();
+            var count = _music_queue.get_n_items ();
+            for (var i = get_upcoming_start (); i < count; i++) {
+                var music = (Music) _music_queue.get_item (i);
+                if (_manual_songs.contains (music))
+                    uris.add (music.uri);
+            }
+            //  a null terminated array is needed here
+            var strv = new string[uris.length];
+            for (var i = 0; i < uris.length; i++)
+                strv[i] = uris[i];
+            _settings.set_strv ("queue-manual-songs", strv);
+            _settings.set_string ("queue-context", _queue_context != null ? (!)_queue_context : "");
+        }
+
+        /** The queue was loaded from the file: mark the songs that were added by hand when it was saved. */
+        private void restore_manual_songs () {
+            var wanted = new GenericSet<string> (str_hash, str_equal);
+            foreach (var uri in _settings.get_strv ("queue-manual-songs"))
+                wanted.add (uri);
+            var context = _settings.get_string ("queue-context");
+            var count = _music_queue.get_n_items ();
+            for (var i = get_upcoming_start (); i < count; i++) {
+                var music = (Music) _music_queue.get_item (i);
+                if (wanted.contains (music.uri))
+                    _manual_songs.add (music);
+            }
+            if (context.length > 0)
+                _queue_context = context;
+            if (_manual_songs.length > 0) {
+                //  tell the views, which have read the queue without the flags
+                _music_queue.items_changed (0, count, count);
+            }
+            queue_context_changed ();
+        }
+
+        /**
+         * Sorting or dragging songs around on the "Playing" page can mix the two sections up.
+         * Put the manually added songs in front of the automatically added ones again.
+         */
+        private void normalize_queue () {
+            if (_manual_songs.length == 0)
+                return;
+            var count = _music_queue.get_n_items ();
+            var first_auto = get_upcoming_start ();
+            while (first_auto < count && _manual_songs.contains ((Music) _music_queue.get_item (first_auto)))
+                first_auto++;
+            var last_manual = -1;
+            for (var i = (int) count - 1; i >= (int) first_auto; i--) {
+                if (_manual_songs.contains ((Music) _music_queue.get_item (i))) {
+                    last_manual = i;
+                    break;
+                }
+            }
+            if (last_manual == -1)
+                return;
+            var manual = new GenericArray<Music> ();
+            var auto = new GenericArray<Music> ();
+            for (var i = first_auto; i <= last_manual; i++) {
+                var music = (Music) _music_queue.get_item (i);
+                if (_manual_songs.contains (music))
+                    manual.add (music);
+                else
+                    auto.add (music);
+            }
+            auto.foreach ((music) => manual.add (music));
+            _music_queue.splice (first_auto, last_manual - first_auto + 1, (Object[]) manual.data);
         }
 
         private void update_current_item () {

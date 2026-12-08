@@ -127,6 +127,16 @@
     <key name="recent-music" type="s">
       <default>''</default>
     </key>
+    <key name="queue-manual-songs" type="as">
+      <default>[]</default>
+      <summary>Songs added to the queue by hand</summary>
+      <description>The songs of the saved play queue that were added by hand ("Next in queue"). The other songs came with a playlist.</description>
+    </key>
+    <key name="queue-context" type="s">
+      <default>''</default>
+      <summary>Playlist of the play queue</summary>
+      <description>The title of the playlist or album that the automatically added songs of the saved play queue come from.</description>
+    </key>
     <key name="recent-playlist" type="s">
       <default>''</default>
     </key>
