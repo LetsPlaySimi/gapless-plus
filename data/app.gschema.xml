@@ -105,6 +105,10 @@
       <default>3</default>
       <summary>Sort Mode</summary>
     </key>
+    <key name="random-play" type="b">
+      <default>false</default>
+      <summary>Play a playlist in random order when its play button is pressed</summary>
+    </key>
     <key name="leaflet-mode" type="i">
       <default>0</default>
     </key>

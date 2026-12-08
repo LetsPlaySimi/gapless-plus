@@ -65,6 +65,9 @@ namespace G4 {
         private uint _sort_mode = -1;
         private bool _updating_store = false;
 
+        /** The playing song, the play state or the list that playback was started from has changed */
+        public signal void playback_changed ();
+
         public StorePanel (Application app, Window win, Leaflet leaflet) {
             _app = app;
             _library = app.loader.library;
@@ -130,6 +133,7 @@ namespace G4 {
             fix_switcher_style (_switcher_btm);
 
             app.music_changed.connect (on_music_changed);
+            app.player.state_changed.connect ((state) => playback_changed ());
             app.music_library_changed.connect (on_music_library_changed);
             app.playlist_added.connect (on_playlist_added);
             app.playlist_cover_changed.connect (on_playlist_cover_changed);
@@ -420,8 +424,12 @@ namespace G4 {
                 var playlist = (Playlist) album;
                 var plist_header = new PlaylistHeader (_app, playlist);
                 plist_header.back.connect (stack.pop);
-                plist_header.play.connect (() => open_page (build_library_uri (null, playlist), true));
-                plist_header.shuffle.connect (() => open_page (build_library_uri (null, playlist), true, true));
+                //  Start from the beginning, in random order if the toggle next to it is on
+                plist_header.play.connect (() => open_page (build_library_uri (null, playlist), true, _app.random_play));
+                plist_header.query_active.connect ((current) => is_playlist_active (current));
+                var playback_id = playback_changed.connect (plist_header.update_play_button);
+                plist_header.destroy.connect (() => disconnect (playback_id));
+                plist_header.update_play_button ();
                 var menu = create_menu_for_album (playlist) as Menu;
                 menu?.remove (0); // Play
                 plist_header.set_more_menu (menu);
@@ -598,6 +606,7 @@ namespace G4 {
 
             var scroll = _current_list.dropping_item == -1 && !_current_list.multi_selection;
             _current_list.set_to_current_item (scroll);
+            playback_changed ();
         }
 
         private Gtk.Bitset _changing_stacks = new Gtk.Bitset.empty ();
@@ -689,7 +698,54 @@ namespace G4 {
 
         private string? _album_key_of_list = null;
 
+        //  The playlist that playback was last started from, null if it was started from somewhere else
+        private string? _playing_playlist_key = null;
+
+        private static string playlist_key (Playlist playlist) {
+            //  playlists of an artist are not saved, so they have no uri
+            return playlist.list_uri.length > 0 ? playlist.list_uri : "artist:" + playlist.title;
+        }
+
+        private static bool has_song (Playlist playlist, string uri) {
+            foreach (var item in playlist.items) {
+                //  strcmp, because "==" on strings would compare the pointers here
+                if (strcmp (item.uri, uri) == 0)
+                    return true;
+            }
+            return false;
+        }
+
+        /**
+         * Whether the playlist is the one loaded in the player, no matter if it is playing or paused.
+         * That is when the current song belongs to it, however the playback was started (play bar,
+         * queue, after a restart...). Its play button then resumes or pauses instead of starting over.
+         */
+        private bool is_playlist_active (Playlist playlist) {
+            var music = _app.current_music;
+            if (music == null)
+                return false;
+            unowned var uri = ((!) music).uri;
+            if (!has_song (playlist, uri))
+                return false;
+            //  Several playlists can have the same song: the one that playback was started from wins
+            if (_playing_playlist_key != null && strcmp ((!) _playing_playlist_key, playlist_key (playlist)) != 0) {
+                var origin = _library.get_playlist ((!) _playing_playlist_key);
+                if (origin != null && has_song ((!) origin, uri))
+                    return false;
+            }
+            return true;
+        }
+
         private void play_current_list (int index = 0) {
+            //  Picking a song in the play queue keeps the origin: the queue is what the playlist put there
+            if (_current_list != _main_list) {
+                var origin = _current_list.music_node as Playlist;
+                if (origin != null)
+                    _playing_playlist_key = playlist_key ((!) origin);
+                else
+                    _playing_playlist_key = null;
+            }
+
             if (_app.current_list == _current_list.filter_model) {
                 _app.current_item = index;
             } else if (_current_list.playable) {
@@ -701,6 +757,7 @@ namespace G4 {
             }
 
             _album_key_of_list = _current_list.music_node?.album_key;
+            playback_changed ();
         }
 
         private void pop_page_without_animation (Stack stack) {
@@ -773,8 +830,8 @@ namespace G4 {
 
     /**
      * Header of an opened playlist, laid out like Spotify: the cover on the left, and beside it
-     * the big title, the number of songs with their total length, and the buttons for play,
-     * shuffle, loop, adding songs and editing the playlist.
+     * the big title, the number of songs with their total length, and the buttons for play/pause,
+     * random play, adding songs and editing the playlist.
      */
     public class PlaylistHeader : Gtk.Box {
         private const int COVER_SIZE = 150;
@@ -784,14 +841,17 @@ namespace G4 {
         private Gtk.Image _cover = new Gtk.Image ();
         private Gtk.Label _title = new Gtk.Label ("");
         private Gtk.Label _info = new Gtk.Label ("");
+        private Gtk.Button _play_btn = new Gtk.Button.from_icon_name ("media-playback-start-symbolic");
         private Gtk.Button _add_btn = new Gtk.Button.from_icon_name ("list-add-symbolic");
         private Gtk.Button _edit_btn = new Gtk.Button.from_icon_name ("document-edit-symbolic");
         private Gtk.MenuButton _more_btn = new Gtk.MenuButton ();
         private uint _generation = 0;
 
         public signal void back ();
+        /** Start the playlist from the beginning (in random order if random play is on) */
         public signal void play ();
-        public signal void shuffle ();
+        /** Ask whether the playlist is the one loaded in the player, playing or paused */
+        public signal bool query_active (Playlist playlist);
 
         public PlaylistHeader (Application app, Playlist playlist) {
             Object (orientation: Gtk.Orientation.VERTICAL, spacing: 8);
@@ -829,23 +889,18 @@ namespace G4 {
             _info.wrap = true;
             _info.add_css_class ("dim-label");
 
-            var play_btn = new Gtk.Button.from_icon_name ("media-playback-start-symbolic");
-            play_btn.tooltip_text = _("Play");
-            play_btn.add_css_class ("circular");
-            play_btn.add_css_class ("suggested-action");
-            play_btn.set_size_request (52, 52);
-            play_btn.valign = Gtk.Align.CENTER;
-            play_btn.clicked.connect (() => play ());
+            _play_btn.tooltip_text = _("Play");
+            _play_btn.add_css_class ("circular");
+            _play_btn.add_css_class ("suggested-action");
+            _play_btn.set_size_request (52, 52);
+            _play_btn.valign = Gtk.Align.CENTER;
+            _play_btn.clicked.connect (on_play_clicked);
 
-            var shuffle_btn = new Gtk.Button.from_icon_name ("media-playlist-shuffle-symbolic");
-            shuffle_btn.tooltip_text = _("Shuffle");
-            shuffle_btn.clicked.connect (() => shuffle ());
-
-            var loop_btn = new Gtk.ToggleButton ();
-            loop_btn.icon_name = "media-playlist-repeat-song-symbolic";
-            /* Translators: single loop the current music */
-            loop_btn.tooltip_text = _("Single Loop");
-            app.bind_property ("single-loop", loop_btn, "active", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
+            //  A toggle that is saved in the settings, it decides how the play button starts the playlist
+            var random_btn = new Gtk.ToggleButton ();
+            random_btn.icon_name = "media-playlist-shuffle-symbolic";
+            random_btn.tooltip_text = _("Random Play");
+            app.bind_property ("random-play", random_btn, "active", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
 
             _add_btn.tooltip_text = _("Add Songs");
             _add_btn.clicked.connect (() => add_songs.begin ());
@@ -858,8 +913,8 @@ namespace G4 {
 
             var controls = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 6);
             controls.margin_top = 8;
-            controls.append (play_btn);
-            foreach (var button in new Gtk.Widget[] { shuffle_btn, loop_btn, _add_btn, _edit_btn, _more_btn }) {
+            controls.append (_play_btn);
+            foreach (var button in new Gtk.Widget[] { random_btn, _add_btn, _edit_btn, _more_btn }) {
                 button.valign = Gtk.Align.CENTER;
                 button.add_css_class ("flat");
                 controls.append (button);
@@ -885,6 +940,22 @@ namespace G4 {
                 app.disconnect (added_id);
                 app.disconnect (cover_id);
             });
+        }
+
+        /** Show pause while this playlist is playing, play otherwise (also while it is paused) */
+        public void update_play_button () {
+            var playing = _app.player.playing && query_active (_playlist);
+            _play_btn.icon_name = playing ? "media-playback-pause-symbolic" : "media-playback-start-symbolic";
+            _play_btn.tooltip_text = playing ? _("Pause") : _("Play");
+        }
+
+        private void on_play_clicked () {
+            if (query_active (_playlist)) {
+                //  Already loaded in the player: a normal play/pause, it must not start over
+                _app.play_pause ();
+            } else {
+                play ();
+            }
         }
 
         public void set_more_menu (MenuModel? menu) {
