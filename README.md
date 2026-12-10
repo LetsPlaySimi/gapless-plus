@@ -3,7 +3,8 @@
 # Gapless+
 
 Gapless+ is a fork of [Gapless](https://github.com/neithern/g4music) (GPL-3.0-or-later) with a
-Spotify-style library layout and server sync. All original credit goes to the Gapless authors.
+Spotify-style library layout, server sync and a YouTube **Discover** page. All original credit goes to the
+Gapless authors.
 
 <br clear="left" />
 
@@ -14,6 +15,27 @@ Spotify-style library layout and server sync. All original credit goes to the Ga
 
 ## What is new
 
+- **Discover: search and play YouTube.** The compass button next to *Playing*, *Artists* and *Albums*
+  opens the Discover page, and its search bar slides open:
+  - type something and press Enter; the search is done on YouTube
+  - shorts are left out (videos from the `/shorts/` section, anything not longer than a minute, and live streams
+    without a length)
+  - every result is a card with the title, the uploader, the number of views and the length
+  - click a card (anywhere on it, or its play button) to stream the audio. The song is put right after
+    the current one in the play queue (the songs you queued by hand stay), and it is not kept after a restart.
+  - the **⋮** button of a card has **Download** and **Add to Playlist…**:
+    - *Download* saves the audio (m4a when YouTube has it) into a `YouTube` folder inside your music folder, as
+      `Title [video id].m4a`, and adds it to the library. A video that is downloaded already is not downloaded again.
+    - *Add to Playlist…* asks for the playlist, downloads the video if needed (see above) and adds the file to it.
+    - *Correct Info and Download…* and *Correct Info and Add to Playlist…* first open a window where you can change the
+      title and the artist/composer (they start as the title and uploader of the video). What you type becomes the
+      title tag, the artist and composer tags, and the title in the file name. This needs ffmpeg. If the video was
+      downloaded before, its file is kept (same name, so playlists that have it stay right) and only its tags are
+      written again; the library shows the new title and artist right away.
+  - Discover needs [yt-dlp](https://github.com/yt-dlp/yt-dlp) to be installed (see [Install and build](#install-and-build)).
+    ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files (and *Correct Info*
+    needs it).
+    YouTube changes often, so keep yt-dlp up to date if searching or playing stops working.
 - **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
   - search icon that expands into a search bar (Esc closes it)
   - **+** button to create a playlist (saved as an `.m3u` in your music folder)
@@ -96,6 +118,10 @@ libadwaita and GStreamer. Get the code first:
 
 `gvfs-backends` (server sync) and the GStreamer plugins (which audio formats can be played) are only needed to run it.
 
+For [Discover](#what-is-new) install `yt-dlp` too, and `ffmpeg` if you want tags in downloaded files. The `yt-dlp` of
+the distribution is often too old for YouTube, so the version from the
+[yt-dlp project](https://github.com/yt-dlp/yt-dlp#installation) (for example `pipx install yt-dlp`) is the better choice.
+
 ### NixOS / Nix
 
 The repository has a `default.nix` that builds Gapless+ from this source, based on the `gapless` package of
@@ -131,7 +157,8 @@ in
 ```
 
 Then run `sudo nixos-rebuild switch`. The Discord application ID is set by `mesonFlags` in `default.nix`;
-change it there if you build your own copy.
+change it there if you build your own copy. `yt-dlp` (for Discover) is added to the program by `default.nix`,
+nothing more has to be installed.
 
 **Compile for development.** `nix-shell` opens a shell with Vala, Meson, GTK 4, libadwaita and GStreamer, and
 the usual Meson steps work inside it:
@@ -148,7 +175,7 @@ To start the program from the build folder instead of `./result`, its settings s
 
 ### FreeBSD
 
-    pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4
+    pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4 yt-dlp
 
 then build as in the steps for [Debian / Ubuntu](#debian--ubuntu) (`meson setup build`, `ninja -C build`,
 `meson install -C build`).
