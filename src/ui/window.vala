@@ -150,7 +150,7 @@ namespace G4 {
             }
         }
 
-        public void show_toast (string message, string? uri = null) {
+        public Adw.Toast show_toast (string message, string? uri = null) {
             var toast = new Adw.Toast (message);
             if (uri != null) {
                 toast.action_name = ACTION_APP + ACTION_SHOW_FILE;
@@ -158,6 +158,7 @@ namespace G4 {
                 toast.button_label = _("Show");
             }
             _toast.add_toast (toast);
+            return toast;
         }
 
         public void start_search (string text, uint mode = SearchMode.ANY) {

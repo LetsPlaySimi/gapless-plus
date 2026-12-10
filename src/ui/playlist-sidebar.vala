@@ -21,6 +21,8 @@ namespace G4 {
 
         private Application _app;
         private ListStore _store = new ListStore (typeof (Playlist));
+        //  the rows that show a playlist right now
+        private GenericSet<Gtk.ListItem> _bound_rows = new GenericSet<Gtk.ListItem> (direct_hash, direct_equal);
         private Gtk.CustomFilter _filter;
         private Gtk.FilterListModel _filter_model;
         private Gtk.ListView _list_view;
@@ -44,6 +46,7 @@ namespace G4 {
             var factory = new Gtk.SignalListItemFactory ();
             factory.setup.connect (on_item_setup);
             factory.bind.connect (on_item_bind);
+            factory.unbind.connect (on_item_unbind);
 
             _list_view = new Gtk.ListView (new Gtk.NoSelection (_filter_model), factory);
             _list_view.single_click_activate = true;
@@ -78,6 +81,19 @@ namespace G4 {
             _app.loader.library.overwrite_playlists_to (_store);
             refilter ();
             update_empty_state ();
+            refresh_rows ();
+        }
+
+        /**
+         * A song that is added to a playlist (or a new title) changes the Playlist object itself, and the list view
+         * does not bind a row again for an item it already shows. So the rows are bound again here, or the song
+         * count, the title and the cover of a row would stay as they were.
+         */
+        private void refresh_rows () {
+            foreach (var item in _bound_rows.get_values ()) {
+                if (item.item is Playlist)
+                    on_item_bind (item);
+            }
         }
 
         public void focus_search () {
@@ -251,8 +267,13 @@ namespace G4 {
             box.add_controller (press);
         }
 
+        private void on_item_unbind (Object obj) {
+            _bound_rows.remove ((Gtk.ListItem) obj);
+        }
+
         private void on_item_bind (Object obj) {
             var item = (Gtk.ListItem) obj;
+            _bound_rows.add (item);
             var playlist = (Playlist) item.item;
             var box = (Gtk.Box) item.child;
             var vbox = (Gtk.Box) ((!) ((!) box.get_first_child ()).get_next_sibling ());

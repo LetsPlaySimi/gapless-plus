@@ -1,0 +1,452 @@
+diff --git a/README.md b/README.md
+index 962d287..0132e72 100644
+--- a/README.md
++++ b/README.md
+@@ -27,8 +27,14 @@ Gapless authors.
+     - *Download* saves the audio (m4a when YouTube has it) into a `YouTube` folder inside your music folder, as
+       `Title [video id].m4a`, and adds it to the library. A video that is downloaded already is not downloaded again.
+     - *Add to Playlist…* asks for the playlist, downloads the video if needed (see above) and adds the file to it.
++    - *Correct Info and Download…* and *Correct Info and Add to Playlist…* first open a window where you can change the
++      title and the artist/composer (they start as the title and uploader of the video). What you type becomes the
++      title tag, the artist and composer tags, and the title in the file name. This needs ffmpeg. If the video was
++      downloaded before, its file is kept (same name, so playlists that have it stay right) and only its tags are
++      written again; the library shows the new title and artist right away.
+   - Discover needs [yt-dlp](https://github.com/yt-dlp/yt-dlp) to be installed (see [Install and build](#install-and-build)).
+-    ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files.
++    ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files (and *Correct Info*
++    needs it).
+     YouTube changes often, so keep yt-dlp up to date if searching or playing stops working.
+ - **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
+   - search icon that expands into a search bar (Esc closes it)
+diff --git a/src/application.vala b/src/application.vala
+index 5c3e24c..0f4bf27 100644
+--- a/src/application.vala
++++ b/src/application.vala
+@@ -620,8 +620,11 @@ namespace G4 {
+         /**
+          * Download the audio of a video, unless it was downloaded before. Shows what happens in toasts.
+          * Returns the file, or null if it failed.
++         *
++         * With `info` (the title and artist/composer that the user corrected) the tags are written from it, also
++         * into a file that was downloaded before.
+          */
+-        public async File? download_youtube_async (YouTubeVideo video) {
++        public async File? download_youtube_async (YouTubeVideo video, YouTubeInfo? info = null) {
+             var folder = youtube_folder;
+             var id = video.id;
+             if (_downloading.contains (id)) {
+@@ -632,20 +635,26 @@ namespace G4 {
+             }
+ 
+             var found = find_downloaded_video (folder, id);
+-            if (found != null) {
++            if (found != null && info == null) {
+                 Window.get_default ()?.show_toast (_("“%s” is already downloaded").printf (video.title), ((!) found).get_uri ());
+                 return found;
+             }
+ 
+             _downloading.add (id);
+-            var progress = Window.get_default ()?.show_toast (_("Downloading “%s”…").printf (video.title));
++            var progress = Window.get_default ()?.show_toast (found != null
++                ? _("Correcting the info of “%s”…").printf (video.title) : _("Downloading “%s”…").printf (video.title));
+             File? file = null;
+             try {
+-                var downloaded = yield youtube_download_async (video, folder);
++                var downloaded = yield youtube_download_async (video, folder, info);
+                 file = downloaded;
+-                yield register_downloaded_file (downloaded);
+                 progress?.dismiss ();
+-                Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
++                if (found != null) {
++                    yield refresh_tags_async (downloaded);
++                    Window.get_default ()?.show_toast (_("Corrected the info of “%s”").printf (video.title), downloaded.get_uri ());
++                } else {
++                    yield register_downloaded_file (downloaded);
++                    Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
++                }
+             } catch (Error e) {
+                 progress?.dismiss ();
+                 Window.get_default ()?.show_toast (_("Download failed: %s").printf (e.message));
+@@ -655,6 +664,32 @@ namespace G4 {
+             return file;
+         }
+ 
++        /**
++         * The tags of a file in the library were written again: read them again, so that the library and the
++         * queue show the corrected title and artist.
++         */
++        private async void refresh_tags_async (File file) {
++            var music = _loader.find_cache (file.get_uri ());
++            if (music == null)
++                return;
++            var song = (!) music;
++            //  yt-dlp puts the old modification time back. A new one keeps the saved tags of the old file
++            //  (they are saved with the modification time) from being used again after a restart.
++            try {
++                file.set_attribute_uint64 (FileAttribute.TIME_MODIFIED, get_real_time () / 1000000, FileQueryInfoFlags.NONE);
++                var info = yield file.query_info_async (FileAttribute.TIME_MODIFIED, FileQueryInfoFlags.NONE);
++                song.modified_time = info.get_modification_date_time ()?.to_unix () ?? song.modified_time;
++            } catch (Error e) {
++            }
++            yield run_void_async (() => {
++                //  the artist can be another one now, so the song moves to the list of that artist
++                _loader.library.remove_music (song);
++                song.parse_tags ();
++                _loader.library.add_music (song);
++            });
++            on_music_found (new GenericArray<Music> ());
++        }
++
+         /** Make a new file part of the library right away, like the files that are found in the music folder. */
+         private async void register_downloaded_file (File file) {
+             var known = _loader.find_cache (file.get_uri ()) != null;
+@@ -665,12 +700,12 @@ namespace G4 {
+         }
+ 
+         /** Let the user choose a playlist, download the video if needed and add it to the playlist. */
+-        public async void add_youtube_to_playlist_async (YouTubeVideo video) {
++        public async void add_youtube_to_playlist_async (YouTubeVideo video, YouTubeInfo? info = null) {
+             var dialog = new PlaylistDialog (this);
+             var chosen = yield dialog.choose (Window.get_default ());
+             if (chosen == null)
+                 return;
+-            var file = yield download_youtube_async (video);
++            var file = yield download_youtube_async (video, info);
+             if (file == null)
+                 return;
+ 
+diff --git a/src/ui/discover-panel.vala b/src/ui/discover-panel.vala
+index 85233f6..fc43898 100644
+--- a/src/ui/discover-panel.vala
++++ b/src/ui/discover-panel.vala
+@@ -24,7 +24,8 @@ namespace G4 {
+ 
+     /**
+      * One search result: the title, the uploader, the number of views and the length.
+-     * Clicking anywhere on it (or its play button) plays it, the menu button has Download and Add to Playlist.
++     * Clicking anywhere on it (or its play button) plays it. The menu button has Download and Add to Playlist,
++     * also with the title and artist corrected first.
+      */
+     public class DiscoverCard : Gtk.Box {
+         private Gtk.Label _title = new Gtk.Label ("");
+@@ -34,8 +35,8 @@ namespace G4 {
+         private YouTubeVideo? _video = null;
+ 
+         public signal void play (YouTubeVideo video);
+-        public signal void download (YouTubeVideo video);
+-        public signal void add_to_playlist (YouTubeVideo video);
++        public signal void download (YouTubeVideo video, bool correct_info);
++        public signal void add_to_playlist (YouTubeVideo video, bool correct_info);
+ 
+         public DiscoverCard () {
+             Object (orientation: Gtk.Orientation.HORIZONTAL, spacing: 12);
+@@ -83,6 +84,10 @@ namespace G4 {
+             var menu = new Menu ();
+             menu.append (_("Download"), "card.download");
+             menu.append (_("Add to Playlist…"), "card.add-to-playlist");
++            var correct_menu = new Menu ();
++            correct_menu.append (_("Correct Info and Download…"), "card.correct-download");
++            correct_menu.append (_("Correct Info and Add to Playlist…"), "card.correct-add-to-playlist");
++            menu.append_section (null, correct_menu);
+             var more_btn = new Gtk.MenuButton ();
+             more_btn.icon_name = "view-more-symbolic";
+             more_btn.tooltip_text = _("More");
+@@ -93,22 +98,25 @@ namespace G4 {
+             more_btn.add_css_class ("circular");
+             append (more_btn);
+ 
+-            var download_action = new SimpleAction ("download", null);
+-            download_action.activate.connect (() => {
+-                if (_video != null)
+-                    download ((!) _video);
+-            });
+-            var add_action = new SimpleAction ("add-to-playlist", null);
+-            add_action.activate.connect (() => {
+-                if (_video != null)
+-                    add_to_playlist ((!) _video);
+-            });
+             var actions = new SimpleActionGroup ();
+-            actions.add_action (download_action);
+-            actions.add_action (add_action);
++            add_card_action (actions, "download", (video) => download (video, false));
++            add_card_action (actions, "add-to-playlist", (video) => add_to_playlist (video, false));
++            add_card_action (actions, "correct-download", (video) => download (video, true));
++            add_card_action (actions, "correct-add-to-playlist", (video) => add_to_playlist (video, true));
+             insert_action_group ("card", actions);
+         }
+ 
++        private delegate void VideoFunc (YouTubeVideo video);
++
++        private void add_card_action (SimpleActionGroup actions, string name, owned VideoFunc func) {
++            var action = new SimpleAction (name, null);
++            action.activate.connect (() => {
++                if (_video != null)
++                    func ((!) _video);
++            });
++            actions.add_action (action);
++        }
++
+         public YouTubeVideo? video {
+             get {
+                 return _video;
+@@ -292,12 +300,80 @@ namespace G4 {
+             _app.play_youtube (video);
+         }
+ 
+-        private void download_video (YouTubeVideo video) {
+-            _app.download_youtube_async.begin (video, (obj, res) => _app.download_youtube_async.end (res));
++        private void download_video (YouTubeVideo video, bool correct_info) {
++            download_async.begin (video, correct_info, (obj, res) => download_async.end (res));
++        }
++
++        private async void download_async (YouTubeVideo video, bool correct_info) {
++            YouTubeInfo? info = null;
++            if (correct_info) {
++                info = yield ask_info (video, _("_Download"));
++                if (info == null)
++                    return;
++            }
++            yield _app.download_youtube_async (video, info);
+         }
+ 
+-        private void add_video_to_playlist (YouTubeVideo video) {
+-            _app.add_youtube_to_playlist_async.begin (video, (obj, res) => _app.add_youtube_to_playlist_async.end (res));
++        private void add_video_to_playlist (YouTubeVideo video, bool correct_info) {
++            add_to_playlist_async.begin (video, correct_info, (obj, res) => add_to_playlist_async.end (res));
++        }
++
++        private async void add_to_playlist_async (YouTubeVideo video, bool correct_info) {
++            YouTubeInfo? info = null;
++            if (correct_info) {
++                info = yield ask_info (video, _("_Continue"));
++                if (info == null)
++                    return;
++            }
++            yield _app.add_youtube_to_playlist_async (video, info);
++        }
++
++        /**
++         * Ask for the title and the artist/composer of a video, filled with what YouTube says.
++         * Returns null if the user cancels.
++         */
++        private async YouTubeInfo? ask_info (YouTubeVideo video, string accept_label) {
++            var dialog = new Adw.MessageDialog ((Gtk.Window?) get_root (), _("Correct Info"),
++                _("Change the title and the artist before the song is saved."));
++            var title_entry = new Gtk.Entry ();
++            title_entry.text = video.title;
++            title_entry.activates_default = true;
++            var artist_entry = new Gtk.Entry ();
++            artist_entry.text = video.uploader;
++            artist_entry.activates_default = true;
++
++            var box = new Gtk.Box (Gtk.Orientation.VERTICAL, 6);
++            foreach (var row in new Object[] { new Gtk.Label (_("Title")), title_entry,
++                                               new Gtk.Label (_("Artist / Composer")), artist_entry }) {
++                if (row is Gtk.Label) {
++                    var label = (Gtk.Label) row;
++                    label.xalign = 0;
++                    label.margin_top = 6;
++                    label.add_css_class ("dim-label");
++                    label.add_css_class ("caption");
++                }
++                box.append ((Gtk.Widget) row);
++            }
++            dialog.set_extra_child (box);
++            dialog.add_response ("cancel", _("_Cancel"));
++            dialog.add_response ("accept", accept_label);
++            dialog.set_response_appearance ("accept", Adw.ResponseAppearance.SUGGESTED);
++            dialog.default_response = "accept";
++            dialog.close_response = "cancel";
++
++            YouTubeInfo? info = null;
++            dialog.response.connect ((response) => {
++                if (response == "accept") {
++                    info = new YouTubeInfo ();
++                    ((!) info).title = title_entry.text.strip ();
++                    ((!) info).artist = artist_entry.text.strip ();
++                }
++                ask_info.callback ();
++            });
++            dialog.present ();
++            title_entry.grab_focus ();
++            yield;
++            return info;
+         }
+     }
+ }
+diff --git a/src/ui/playlist-sidebar.vala b/src/ui/playlist-sidebar.vala
+index d25a5ab..08b5c88 100644
+--- a/src/ui/playlist-sidebar.vala
++++ b/src/ui/playlist-sidebar.vala
+@@ -21,6 +21,8 @@ namespace G4 {
+ 
+         private Application _app;
+         private ListStore _store = new ListStore (typeof (Playlist));
++        //  the rows that show a playlist right now
++        private GenericSet<Gtk.ListItem> _bound_rows = new GenericSet<Gtk.ListItem> (direct_hash, direct_equal);
+         private Gtk.CustomFilter _filter;
+         private Gtk.FilterListModel _filter_model;
+         private Gtk.ListView _list_view;
+@@ -44,6 +46,7 @@ namespace G4 {
+             var factory = new Gtk.SignalListItemFactory ();
+             factory.setup.connect (on_item_setup);
+             factory.bind.connect (on_item_bind);
++            factory.unbind.connect (on_item_unbind);
+ 
+             _list_view = new Gtk.ListView (new Gtk.NoSelection (_filter_model), factory);
+             _list_view.single_click_activate = true;
+@@ -78,6 +81,19 @@ namespace G4 {
+             _app.loader.library.overwrite_playlists_to (_store);
+             refilter ();
+             update_empty_state ();
++            refresh_rows ();
++        }
++
++        /**
++         * A song that is added to a playlist (or a new title) changes the Playlist object itself, and the list view
++         * does not bind a row again for an item it already shows. So the rows are bound again here, or the song
++         * count, the title and the cover of a row would stay as they were.
++         */
++        private void refresh_rows () {
++            foreach (var item in _bound_rows.get_values ()) {
++                if (item.item is Playlist)
++                    on_item_bind (item);
++            }
+         }
+ 
+         public void focus_search () {
+@@ -251,8 +267,13 @@ namespace G4 {
+             box.add_controller (press);
+         }
+ 
++        private void on_item_unbind (Object obj) {
++            _bound_rows.remove ((Gtk.ListItem) obj);
++        }
++
+         private void on_item_bind (Object obj) {
+             var item = (Gtk.ListItem) obj;
++            _bound_rows.add (item);
+             var playlist = (Playlist) item.item;
+             var box = (Gtk.Box) item.child;
+             var vbox = (Gtk.Box) ((!) ((!) box.get_first_child ()).get_next_sibling ());
+diff --git a/src/utils/youtube.vala b/src/utils/youtube.vala
+index db92157..b6d53e9 100644
+--- a/src/utils/youtube.vala
++++ b/src/utils/youtube.vala
+@@ -67,6 +67,12 @@ namespace G4 {
+         }
+     }
+ 
++    /** The title and the artist/composer as the user corrected them, instead of what YouTube says. */
++    public class YouTubeInfo : Object {
++        public string title = "";
++        public string artist = "";
++    }
++
+     /** A YouTube song in the play queue. */
+     public class YouTubeMusic : Music {
+         public YouTubeMusic (YouTubeVideo video) {
+@@ -246,8 +252,47 @@ namespace G4 {
+         return null;
+     }
+ 
+-    /** Downloads the audio of a video into `folder`, as m4a when possible. Returns the file. */
+-    public async File youtube_download_async (YouTubeVideo video, File folder, Cancellable? cancellable = null) throws Error {
++    /**
++     * yt-dlp leaves temporary files behind when it fails half way (".temp.m4a", ".part"). They would show up in
++     * the library as songs, so they are deleted.
++     */
++    private void remove_leftovers (File folder, string video_id) {
++        var marker = "[%s].".printf (video_id);
++        try {
++            var children = folder.enumerate_children (FileAttribute.STANDARD_NAME, FileQueryInfoFlags.NONE);
++            FileInfo? info = null;
++            while ((info = children.next_file ()) != null) {
++                unowned var name = ((!) info).get_name ();
++                if (name.contains (marker) && (name.contains (".temp.") || name.has_suffix (".part")
++                        || name.has_suffix (".ytdl"))) {
++                    try {
++                        folder.get_child (name).delete ();
++                    } catch (Error e) {
++                    }
++                }
++            }
++        } catch (Error e) {
++        }
++    }
++
++    /**
++     * Text as an output template of yt-dlp, which gives the same text back: "%" is doubled, ":" is escaped
++     * (the option is FROM:TO), and the field with a default stops a single word like "Hello" from being
++     * taken for the name of a field.
++     */
++    private string literal_template (string text) {
++        return text.replace ("%", "%%").replace (":", "\\:") + "%(zz|)s";
++    }
++
++    /**
++     * Downloads the audio of a video into `folder`, as m4a when possible. Returns the file.
++     *
++     * With `info` the title and the artist/composer tags of the file are what the user typed. If the video
++     * was downloaded before, its file is kept (same name, so playlists that have it stay right) and only
++     * its tags are written again.
++     */
++    public async File youtube_download_async (YouTubeVideo video, File folder, YouTubeInfo? info = null,
++                                              Cancellable? cancellable = null) throws Error {
+         var path = folder.get_path ();
+         if (path == null)
+             throw new YouTubeError.FAILED (_("The music folder is not a local folder"));
+@@ -260,12 +305,48 @@ namespace G4 {
+ 
+         //  "%" has a meaning in the output template, so it is doubled in the folder name
+         var template = Path.build_filename (((!) path).replace ("%", "%%"), "%(title).150B [%(id)s].%(ext)s");
+-        var result = yield run_yt_dlp_async ({
+-            "-f", "bestaudio[ext=m4a]/bestaudio", "--embed-metadata", "--no-playlist", "--no-warnings",
+-            "--socket-timeout", "15", "-o", template, youtube_watch_url (video.id)
+-        }, cancellable);
++        var args = new GenericArray<string> ();
++        foreach (var arg in new string[] { "-f", "bestaudio[ext=m4a]/bestaudio", "--embed-metadata", "--no-playlist",
++                                           "--no-warnings", "--socket-timeout", "15" })
++            args.add (arg);
++
++        if (info != null) {
++            var corrected = (!) info;
++            var old_file = find_downloaded_video (folder, video.id);
++            if (old_file != null) {
++                //  the same file again: yt-dlp sees that it is there and only writes the tags
++                var name = ((!) old_file).get_basename () ?? "";
++                var dot = name.last_index_of_char ('.');
++                var stem = dot > 0 ? name.substring (0, dot) : name;
++                template = Path.build_filename (((!) path).replace ("%", "%%"), stem.replace ("%", "%%") + ".%(ext)s");
++            }
++            if (corrected.title.length > 0) {
++                args.add ("--parse-metadata");
++                args.add (literal_template (corrected.title) + ":%(title)s");
++            }
++            if (corrected.artist.length > 0) {
++                //  "composer" as well, as only the artist is shown in the library
++                foreach (var field in new string[] { "artist", "composer" }) {
++                    args.add ("--parse-metadata");
++                    args.add (literal_template (corrected.artist) + ":%(meta_" + field + ")s");
++                }
++            }
++        }
++        args.add ("-o");
++        args.add (template);
++        args.add (youtube_watch_url (video.id));
++        var result = yield run_yt_dlp_async (args.data, cancellable);
++
++        remove_leftovers (folder, video.id);
++
++        //  The tags can fail (no ffmpeg) after the download was done. That is no problem for a plain download,
++        //  but the user asked for these tags: tell that they are missing, the file stays.
++        if (info != null && result.status != 0) {
++            var message = short_error (result.errors);
++            throw new YouTubeError.FAILED (_("The info could not be saved: %s").printf (message.length > 0 ? message : _("unknown error")));
++        }
+ 
+-        //  Only the file counts: embedding the tags can fail (no ffmpeg) after the download was done
++        //  Otherwise only the file counts
+         var file = find_downloaded_video (folder, video.id);
+         if (file == null) {
+             var message = short_error (result.errors);

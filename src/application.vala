@@ -19,6 +19,12 @@ namespace G4 {
         private GenericSet<Music> _manual_songs = new GenericSet<Music> (direct_hash, direct_equal);
         private string? _queue_context = null;
         private StringBuilder _next_uri = new StringBuilder ();
+
+        private YouTubeResolver _youtube = new YouTubeResolver ();
+        private HashTable<string, Music> _youtube_songs = new HashTable<string, Music> (str_hash, str_equal);
+        private GenericSet<string> _downloading = new GenericSet<string> (str_hash, str_equal);
+        private Cancellable? _stream_cancel = null;
+        private bool _stream_loading = false;
         private GstPlayer _player = new GstPlayer ();
         private Settings _settings;
         private uint _sort_mode = SortMode.TITLE;
@@ -33,6 +39,8 @@ namespace G4 {
         public signal void music_library_changed (bool external);
         public signal void playlist_added (Playlist playlist);
         public signal void playlist_cover_changed (Playlist playlist);
+        /** A YouTube song is waiting for its audio stream to be found (true), or that is over (false) */
+        public signal void stream_loading_changed (bool loading);
         public signal void thumbnail_changed (Music music, Gdk.Paintable paintable);
 
         public Application () {
@@ -223,11 +231,62 @@ namespace G4 {
                 if (_current_uri != uri) {
                     _current_cover = null;
                     _player.state = Gst.State.READY;
-                    _player.uri = _current_uri = uri;
-                    if (uri.length > 0)
+                    _current_uri = uri;
+                    if (is_youtube_uri (uri)) {
+                        //  the address of the stream is looked up first, play/pause is remembered until then
+                        _player.defer ();
                         _player.state = playing ? Gst.State.PLAYING : Gst.State.PAUSED;
+                        look_up_stream.begin (uri, (obj, res) => look_up_stream.end (res));
+                    } else {
+                        cancel_stream_lookup ();
+                        _player.uri = uri;
+                        if (uri.length > 0)
+                            _player.state = playing ? Gst.State.PLAYING : Gst.State.PAUSED;
+                    }
                 }
-                _settings.set_string ("recent-music", uri);
+                //  a YouTube song is not restored after a restart
+                if (!is_youtube_uri (uri))
+                    _settings.set_string ("recent-music", uri);
+            }
+        }
+
+        private void cancel_stream_lookup () {
+            _stream_cancel?.cancel ();
+            _stream_cancel = null;
+            if (_stream_loading) {
+                _stream_loading = false;
+                stream_loading_changed (false);
+            }
+        }
+
+        private async void look_up_stream (string uri) {
+            _stream_cancel?.cancel ();
+            var cancel = new Cancellable ();
+            _stream_cancel = cancel;
+            if (!_stream_loading) {
+                _stream_loading = true;
+                stream_loading_changed (true);
+            }
+
+            string? stream = null;
+            string? failure = null;
+            try {
+                stream = yield _youtube.resolve_async (youtube_id (uri), cancel);
+            } catch (Error e) {
+                failure = e.message;
+            }
+            if (cancel.is_cancelled ())
+                return; // another song took over, it looks after the loading state
+
+            _stream_cancel = null;
+            _stream_loading = false;
+            stream_loading_changed (false);
+            if (_current_uri == uri) {
+                if (stream == null) {
+                    var title = _current_music?.title ?? "";
+                    Window.get_default ()?.show_toast (_("Can't play “%s”: %s").printf (title, failure ?? ""));
+                }
+                _player.finish_deferred (stream);
             }
         }
 
@@ -534,6 +593,140 @@ namespace G4 {
             return playlist.length > 0 && insert_to_queue (playlist, position, play_now || _current_music == null, manual);
         }
 
+        /** Play a search result of "Discover" right now. The songs that were queued by hand stay. */
+        public void play_youtube (YouTubeVideo video) {
+            Music? music = _youtube_songs.lookup (video.id);
+            if (music == null) {
+                music = video.to_music ();
+                _youtube_songs.insert (video.id, (!) music);
+            }
+            var playlist = new Playlist ("");
+            playlist.add_music ((!) music);
+            insert_to_queue (playlist, -1, true, true);
+        }
+
+        /** The folder that downloaded videos go to, inside the music folder. */
+        public File youtube_folder {
+            owned get {
+                return File.new_for_uri (music_folder).get_child ("YouTube");
+            }
+        }
+
+        private async void sleep_async (uint milliseconds) {
+            Timeout.add (milliseconds, sleep_async.callback);
+            yield;
+        }
+
+        /**
+         * Download the audio of a video, unless it was downloaded before. Shows what happens in toasts.
+         * Returns the file, or null if it failed.
+         *
+         * With `info` (the title and artist/composer that the user corrected) the tags are written from it, also
+         * into a file that was downloaded before.
+         */
+        public async File? download_youtube_async (YouTubeVideo video, YouTubeInfo? info = null) {
+            var folder = youtube_folder;
+            var id = video.id;
+            if (_downloading.contains (id)) {
+                //  it is on its way already: wait for it
+                while (_downloading.contains (id))
+                    yield sleep_async (500);
+                return find_downloaded_video (folder, id);
+            }
+
+            var found = find_downloaded_video (folder, id);
+            if (found != null && info == null) {
+                Window.get_default ()?.show_toast (_("“%s” is already downloaded").printf (video.title), ((!) found).get_uri ());
+                return found;
+            }
+
+            _downloading.add (id);
+            var progress = Window.get_default ()?.show_toast (found != null
+                ? _("Correcting the info of “%s”…").printf (video.title) : _("Downloading “%s”…").printf (video.title));
+            File? file = null;
+            try {
+                var downloaded = yield youtube_download_async (video, folder, info);
+                file = downloaded;
+                progress?.dismiss ();
+                if (found != null) {
+                    yield refresh_tags_async (downloaded);
+                    Window.get_default ()?.show_toast (_("Corrected the info of “%s”").printf (video.title), downloaded.get_uri ());
+                } else {
+                    yield register_downloaded_file (downloaded);
+                    Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
+                }
+            } catch (Error e) {
+                progress?.dismiss ();
+                Window.get_default ()?.show_toast (_("Download failed: %s").printf (e.message));
+            } finally {
+                _downloading.remove (id);
+            }
+            return file;
+        }
+
+        /**
+         * The tags of a file in the library were written again: read them again, so that the library and the
+         * queue show the corrected title and artist.
+         */
+        private async void refresh_tags_async (File file) {
+            var music = _loader.find_cache (file.get_uri ());
+            if (music == null)
+                return;
+            var song = (!) music;
+            //  yt-dlp puts the old modification time back. A new one keeps the saved tags of the old file
+            //  (they are saved with the modification time) from being used again after a restart.
+            try {
+                file.set_attribute_uint64 (FileAttribute.TIME_MODIFIED, get_real_time () / 1000000, FileQueryInfoFlags.NONE);
+                var info = yield file.query_info_async (FileAttribute.TIME_MODIFIED, FileQueryInfoFlags.NONE);
+                song.modified_time = info.get_modification_date_time ()?.to_unix () ?? song.modified_time;
+            } catch (Error e) {
+            }
+            yield run_void_async (() => {
+                //  the artist can be another one now, so the song moves to the list of that artist
+                _loader.library.remove_music (song);
+                song.parse_tags ();
+                _loader.library.add_music (song);
+            });
+            on_music_found (new GenericArray<Music> ());
+        }
+
+        /** Make a new file part of the library right away, like the files that are found in the music folder. */
+        private async void register_downloaded_file (File file) {
+            var known = _loader.find_cache (file.get_uri ()) != null;
+            var musics = new GenericArray<Music> (1);
+            yield _loader.load_files_async ({ file }, musics);
+            if (!known && musics.length > 0)
+                on_music_found (musics);
+        }
+
+        /** Let the user choose a playlist, download the video if needed and add it to the playlist. */
+        public async void add_youtube_to_playlist_async (YouTubeVideo video, YouTubeInfo? info = null) {
+            var dialog = new PlaylistDialog (this);
+            var chosen = yield dialog.choose (Window.get_default ());
+            if (chosen == null)
+                return;
+            var file = yield download_youtube_async (video, info);
+            if (file == null)
+                return;
+
+            var playlist = new Playlist (video.title);
+            yield _loader.load_files_async ({ (!) file }, playlist.items);
+            if (playlist.length == 0) {
+                Window.get_default ()?.show_toast (_("Can't add “%s” to the playlist").printf (video.title));
+                return;
+            }
+            var list_uri = ((!) chosen).list_uri;
+            if (list_uri.length > 0) {
+                playlist.set_list_uri (list_uri);
+                var saved = yield add_playlist_to_file_async (playlist, true);
+                if (saved)
+                    Window.get_default ()?.show_toast (_("Added “%s” to “%s”").printf (video.title, playlist.title));
+            } else {
+                //  a new playlist: ask for its name and place
+                yield save_to_playlist_file_async (playlist);
+            }
+        }
+
         public void play_next () {
             current_item++;
             _player.play ();
@@ -591,7 +784,9 @@ namespace G4 {
             var uris = new GenericArray<string> (count);
             for (var i = 0; i < count; i++) {
                 var music = (Music) _music_queue.get_item (i);
-                uris.add (music.uri);
+                //  streams are not saved: their address is no use after a restart
+                if (!is_youtube_uri (music.uri))
+                    uris.add (music.uri);
             }
             var file = get_playing_list_file ();
             var ret = yield run_async<bool> (() => save_playlist_file (file, uris, null, false), false, true);
@@ -747,7 +942,8 @@ namespace G4 {
                 if (!_single_loop)
                     _current_uri = _next_uri.str;
                 //  next_uri_start will be received soon later
-                return _current_uri;
+                //  (a YouTube song can not be opened before its stream is looked up, so no gapless playing into it)
+                return is_youtube_uri (_current_uri) ? "" : _current_uri;
             }
         }
 
@@ -910,7 +1106,7 @@ namespace G4 {
             var count = _music_queue.get_n_items ();
             for (var i = get_upcoming_start (); i < count; i++) {
                 var music = (Music) _music_queue.get_item (i);
-                if (_manual_songs.contains (music))
+                if (_manual_songs.contains (music) && !is_youtube_uri (music.uri))
                     uris.add (music.uri);
             }
             //  a null terminated array is needed here
@@ -994,7 +1190,8 @@ namespace G4 {
         private void update_next_item () {
             var next_music = (Music?) _current_list.get_item (_current_index + 1);
             lock (_next_uri) {
-                _next_uri.assign (next_music?.uri ?? "");
+                var next_uri = next_music?.uri ?? "";
+                _next_uri.assign (is_youtube_uri (next_uri) ? "" : next_uri);
             }
         }
     }

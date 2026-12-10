@@ -114,7 +114,38 @@ namespace G4 {
                 return _state;
             }
             set {
-                _pipeline?.set_state (value);
+                if (_deferred && (value == Gst.State.PLAYING || value == Gst.State.PAUSED))
+                    _deferred_state = value;
+                else
+                    _pipeline?.set_state (value);
+            }
+        }
+
+        //  The address of the song is not known yet (a stream that has to be looked up first).
+        //  Play and pause are only remembered until `finish_deferred` gives the address.
+        private bool _deferred = false;
+        private Gst.State _deferred_state = Gst.State.PAUSED;
+
+        public bool deferred {
+            get {
+                return _deferred;
+            }
+        }
+
+        public void defer () {
+            _deferred = true;
+            _deferred_state = Gst.State.PAUSED;
+        }
+
+        /** Go on with the address that was waited for, or give up (null) and stay stopped. */
+        public void finish_deferred (string? stream_uri) {
+            if (!_deferred)
+                return;
+            _deferred = false;
+            if (stream_uri != null) {
+                var wanted = _deferred_state;
+                uri = (!) stream_uri;
+                state = wanted;
             }
         }
 
@@ -123,6 +154,7 @@ namespace G4 {
                 return _current_uri;
             }
             set {
+                _deferred = false;
                 _current_uri = value;
                 if (_pipeline != null) {
                     ((!)_pipeline).uri = value;
@@ -206,11 +238,11 @@ namespace G4 {
         public double volume { get; set; }
 
         public void play () {
-            _pipeline?.set_state (Gst.State.PLAYING);
+            state = Gst.State.PLAYING;
         }
 
         public void pause () {
-            _pipeline?.set_state (Gst.State.PAUSED);
+            state = Gst.State.PAUSED;
         }
 
         public void seek (Gst.ClockTime position) {

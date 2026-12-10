@@ -46,6 +46,9 @@ namespace G4 {
         private Stack _album_stack = new Stack ();
         private Stack _artist_stack = new Stack ();
         private Stack _playlist_stack = new Stack ();
+        private DiscoverPanel _discover;
+        private Gtk.Widget _key_capture;
+        private Gtk.Widget _no_key_capture = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
         private MiniBar _mini_bar = new MiniBar ();
         private Gtk.StackSwitcher _switcher_top = new Gtk.StackSwitcher ();
         private Gtk.StackSwitcher _switcher_btm = new Gtk.StackSwitcher ();
@@ -79,7 +82,8 @@ namespace G4 {
             _loading_paintable = thumbnailer.create_simple_text_paintable ("...", Thumbnailer.ICON_SIZE);
 
             search_btn.toggled.connect (on_search_btn_toggled);
-            search_bar.key_capture_widget = win.content;
+            _key_capture = win.content;
+            search_bar.key_capture_widget = _key_capture;
             search_entry.search_changed.connect (on_search_text_changed);
 
             _main_list = create_main_music_list ();
@@ -102,6 +106,10 @@ namespace G4 {
             _playlist_stack.add (_playlist_list, PageName.PLAYLIST);
             _playlist_stack.bind_property ("visible-child", this, "visible-child");
             stack_view.add_titled (_playlist_stack.widget, PageName.PLAYLIST, _("Playlists")).icon_name = "view-list-symbolic";
+
+            //  after the (hidden) Playlists tab, so the tabs read: Playing, Artists, Albums, Discover
+            _discover = new DiscoverPanel (app);
+            stack_view.add_titled (_discover, PageName.DISCOVER, _("Discover")).icon_name = "discover-symbolic";
 
             stack_view.transition_type = Gtk.StackTransitionType.SLIDE_LEFT_RIGHT;
             stack_view.bind_property ("visible-child", this, "visible-child");
@@ -180,6 +188,7 @@ namespace G4 {
                     update_visible_stack ();
                 }
                 save_if_modified (true);
+                show_discover_mode (stack_view.visible_child == _discover);
 
                 if (value == stack_view.visible_child) {
                     var stack = get_current_stack ();
@@ -263,8 +272,28 @@ namespace G4 {
         }
 
         public bool toggle_search () {
+            if (stack_view.visible_child == _discover) {
+                _discover.show_search ();
+                return true;
+            }
             search_btn.active = ! search_btn.active;
             return search_btn.active;
+        }
+
+        /**
+         * The Discover page has its own search bar: the search and sort buttons of the library lists
+         * are not for it, and typing must not open the search bar of the library.
+         */
+        private void show_discover_mode (bool discovering) {
+            search_btn.visible = !discovering;
+            //  a widget that is not shown gets no key presses, so nothing is captured
+            search_bar.key_capture_widget = discovering ? _no_key_capture : _key_capture;
+            if (discovering) {
+                search_btn.active = false;
+                sort_btn.visible = false;
+                indicator.visible = false;
+                _discover.show_search ();
+            }
         }
 
         private void bind_music_list_properties (MusicList list, bool editable = false) {
@@ -487,6 +516,9 @@ namespace G4 {
         }
 
         private void save_current_page () {
+            //  Discover is not a page of the library, the page that was open before stays the one to restore
+            if (stack_view.visible_child == _discover)
+                return;
             var paths = new GenericArray<string> (4);
             var stack = get_current_stack ();
             if (stack != null) {

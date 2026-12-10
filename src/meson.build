@@ -10,6 +10,7 @@ sources = [
   'gst/tag-parser.vala',
   'ui/conflict-window.vala',
   'ui/dialogs.vala',
+  'ui/discover-panel.vala',
   'ui/leaflet.vala',
   'ui/mini-bar.vala',
   'ui/music-list.vala',
@@ -45,6 +46,7 @@ sources = [
   'utils/portal.vala',
   'utils/tag-cache.vala',
   'utils/thumbnailer.vala',
+  'utils/youtube.vala',
 ]
 
 conf = configuration_data()

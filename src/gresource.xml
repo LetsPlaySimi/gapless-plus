@@ -9,5 +9,6 @@
     <!-- icons that themes may lack; GtkApplication looks them up under <base path>/icons -->
     <file alias="icons/scalable/actions/queue-symbolic.svg">gtk/icons/queue-symbolic.svg</file>
     <file alias="icons/scalable/actions/queue-drag-handle-symbolic.svg">gtk/icons/queue-drag-handle-symbolic.svg</file>
+    <file alias="icons/scalable/actions/discover-symbolic.svg">gtk/icons/discover-symbolic.svg</file>
   </gresource>
 </gresources>

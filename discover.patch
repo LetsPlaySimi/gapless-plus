@@ -1,0 +1,1149 @@
+diff --git a/README.md b/README.md
+index 2ba984a..962d287 100644
+--- a/README.md
++++ b/README.md
+@@ -3,7 +3,8 @@
+ # Gapless+
+ 
+ Gapless+ is a fork of [Gapless](https://github.com/neithern/g4music) (GPL-3.0-or-later) with a
+-Spotify-style library layout and server sync. All original credit goes to the Gapless authors.
++Spotify-style library layout, server sync and a YouTube **Discover** page. All original credit goes to the
++Gapless authors.
+ 
+ <br clear="left" />
+ 
+@@ -14,6 +15,21 @@ Spotify-style library layout and server sync. All original credit goes to the Ga
+ 
+ ## What is new
+ 
++- **Discover: search and play YouTube.** The compass button next to *Playing*, *Artists* and *Albums*
++  opens the Discover page, and its search bar slides open:
++  - type something and press Enter; the search is done on YouTube
++  - shorts are left out (videos from the `/shorts/` section, anything not longer than a minute, and live streams
++    without a length)
++  - every result is a card with the title, the uploader, the number of views and the length
++  - click a card (anywhere on it, or its play button) to stream the audio. The song is put right after
++    the current one in the play queue (the songs you queued by hand stay), and it is not kept after a restart.
++  - the **⋮** button of a card has **Download** and **Add to Playlist…**:
++    - *Download* saves the audio (m4a when YouTube has it) into a `YouTube` folder inside your music folder, as
++      `Title [video id].m4a`, and adds it to the library. A video that is downloaded already is not downloaded again.
++    - *Add to Playlist…* asks for the playlist, downloads the video if needed (see above) and adds the file to it.
++  - Discover needs [yt-dlp](https://github.com/yt-dlp/yt-dlp) to be installed (see [Install and build](#install-and-build)).
++    ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files.
++    YouTube changes often, so keep yt-dlp up to date if searching or playing stops working.
+ - **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
+   - search icon that expands into a search bar (Esc closes it)
+   - **+** button to create a playlist (saved as an `.m3u` in your music folder)
+@@ -96,6 +112,10 @@ libadwaita and GStreamer. Get the code first:
+ 
+ `gvfs-backends` (server sync) and the GStreamer plugins (which audio formats can be played) are only needed to run it.
+ 
++For [Discover](#what-is-new) install `yt-dlp` too, and `ffmpeg` if you want tags in downloaded files. The `yt-dlp` of
++the distribution is often too old for YouTube, so the version from the
++[yt-dlp project](https://github.com/yt-dlp/yt-dlp#installation) (for example `pipx install yt-dlp`) is the better choice.
++
+ ### NixOS / Nix
+ 
+ The repository has a `default.nix` that builds Gapless+ from this source, based on the `gapless` package of
+@@ -131,7 +151,8 @@ in
+ ```
+ 
+ Then run `sudo nixos-rebuild switch`. The Discord application ID is set by `mesonFlags` in `default.nix`;
+-change it there if you build your own copy.
++change it there if you build your own copy. `yt-dlp` (for Discover) is added to the program by `default.nix`,
++nothing more has to be installed.
+ 
+ **Compile for development.** `nix-shell` opens a shell with Vala, Meson, GTK 4, libadwaita and GStreamer, and
+ the usual Meson steps work inside it:
+@@ -148,7 +169,7 @@ To start the program from the build folder instead of `./result`, its settings s
+ 
+ ### FreeBSD
+ 
+-    pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4
++    pkg install vala meson libadwaita gstreamer1-plugins-all gettext gtk4 yt-dlp
+ 
+ then build as in the steps for [Debian / Ubuntu](#debian--ubuntu) (`meson setup build`, `ninja -C build`,
+ `meson install -C build`).
+diff --git a/default.nix b/default.nix
+index 1ed6876..82d1094 100644
+--- a/default.nix
++++ b/default.nix
+@@ -12,8 +12,12 @@ pkgs.gapless.overrideAttrs (old: {
+   # needed so the sftp/ftp backends are found at runtime
+   buildInputs = (old.buildInputs or []) ++ [ pkgs.gvfs ];
+   mesonFlags = (old.mesonFlags or []) ++ [ "-Ddiscord_client_id=1579227738810884238" ];
++  # Discover runs yt-dlp to search, stream and download from YouTube
++  preFixup = (old.preFixup or "") + ''
++    gappsWrapperArgs+=(--prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.yt-dlp ]})
++  '';
+   meta = old.meta // {
+-    description = "Gapless fork with a Spotify-style playlist layout and server sync";
++    description = "Gapless fork with a Spotify-style playlist layout, server sync and YouTube discovery";
+     homepage = "https://github.com/LetsPlaySimi/gapless-plus";
+   };
+ })
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index 753155c..143ae3f 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -16,6 +16,7 @@ src/ui/playlist-dialog.vala
+ src/ui/playlist-sidebar.vala
+ src/utils/playlist-share.vala
+ src/ui/preferences.vala
++src/ui/discover-panel.vala
+ src/ui/queue-panel.vala
+ src/ui/store-panel.vala
+ src/ui/taglist-dialog.vala
+diff --git a/src/application.vala b/src/application.vala
+index c0f06a2..5c3e24c 100644
+--- a/src/application.vala
++++ b/src/application.vala
+@@ -19,6 +19,12 @@ namespace G4 {
+         private GenericSet<Music> _manual_songs = new GenericSet<Music> (direct_hash, direct_equal);
+         private string? _queue_context = null;
+         private StringBuilder _next_uri = new StringBuilder ();
++
++        private YouTubeResolver _youtube = new YouTubeResolver ();
++        private HashTable<string, Music> _youtube_songs = new HashTable<string, Music> (str_hash, str_equal);
++        private GenericSet<string> _downloading = new GenericSet<string> (str_hash, str_equal);
++        private Cancellable? _stream_cancel = null;
++        private bool _stream_loading = false;
+         private GstPlayer _player = new GstPlayer ();
+         private Settings _settings;
+         private uint _sort_mode = SortMode.TITLE;
+@@ -33,6 +39,8 @@ namespace G4 {
+         public signal void music_library_changed (bool external);
+         public signal void playlist_added (Playlist playlist);
+         public signal void playlist_cover_changed (Playlist playlist);
++        /** A YouTube song is waiting for its audio stream to be found (true), or that is over (false) */
++        public signal void stream_loading_changed (bool loading);
+         public signal void thumbnail_changed (Music music, Gdk.Paintable paintable);
+ 
+         public Application () {
+@@ -223,11 +231,62 @@ namespace G4 {
+                 if (_current_uri != uri) {
+                     _current_cover = null;
+                     _player.state = Gst.State.READY;
+-                    _player.uri = _current_uri = uri;
+-                    if (uri.length > 0)
++                    _current_uri = uri;
++                    if (is_youtube_uri (uri)) {
++                        //  the address of the stream is looked up first, play/pause is remembered until then
++                        _player.defer ();
+                         _player.state = playing ? Gst.State.PLAYING : Gst.State.PAUSED;
++                        look_up_stream.begin (uri, (obj, res) => look_up_stream.end (res));
++                    } else {
++                        cancel_stream_lookup ();
++                        _player.uri = uri;
++                        if (uri.length > 0)
++                            _player.state = playing ? Gst.State.PLAYING : Gst.State.PAUSED;
++                    }
++                }
++                //  a YouTube song is not restored after a restart
++                if (!is_youtube_uri (uri))
++                    _settings.set_string ("recent-music", uri);
++            }
++        }
++
++        private void cancel_stream_lookup () {
++            _stream_cancel?.cancel ();
++            _stream_cancel = null;
++            if (_stream_loading) {
++                _stream_loading = false;
++                stream_loading_changed (false);
++            }
++        }
++
++        private async void look_up_stream (string uri) {
++            _stream_cancel?.cancel ();
++            var cancel = new Cancellable ();
++            _stream_cancel = cancel;
++            if (!_stream_loading) {
++                _stream_loading = true;
++                stream_loading_changed (true);
++            }
++
++            string? stream = null;
++            string? failure = null;
++            try {
++                stream = yield _youtube.resolve_async (youtube_id (uri), cancel);
++            } catch (Error e) {
++                failure = e.message;
++            }
++            if (cancel.is_cancelled ())
++                return; // another song took over, it looks after the loading state
++
++            _stream_cancel = null;
++            _stream_loading = false;
++            stream_loading_changed (false);
++            if (_current_uri == uri) {
++                if (stream == null) {
++                    var title = _current_music?.title ?? "";
++                    Window.get_default ()?.show_toast (_("Can't play “%s”: %s").printf (title, failure ?? ""));
+                 }
+-                _settings.set_string ("recent-music", uri);
++                _player.finish_deferred (stream);
+             }
+         }
+ 
+@@ -534,6 +593,105 @@ namespace G4 {
+             return playlist.length > 0 && insert_to_queue (playlist, position, play_now || _current_music == null, manual);
+         }
+ 
++        /** Play a search result of "Discover" right now. The songs that were queued by hand stay. */
++        public void play_youtube (YouTubeVideo video) {
++            Music? music = _youtube_songs.lookup (video.id);
++            if (music == null) {
++                music = video.to_music ();
++                _youtube_songs.insert (video.id, (!) music);
++            }
++            var playlist = new Playlist ("");
++            playlist.add_music ((!) music);
++            insert_to_queue (playlist, -1, true, true);
++        }
++
++        /** The folder that downloaded videos go to, inside the music folder. */
++        public File youtube_folder {
++            owned get {
++                return File.new_for_uri (music_folder).get_child ("YouTube");
++            }
++        }
++
++        private async void sleep_async (uint milliseconds) {
++            Timeout.add (milliseconds, sleep_async.callback);
++            yield;
++        }
++
++        /**
++         * Download the audio of a video, unless it was downloaded before. Shows what happens in toasts.
++         * Returns the file, or null if it failed.
++         */
++        public async File? download_youtube_async (YouTubeVideo video) {
++            var folder = youtube_folder;
++            var id = video.id;
++            if (_downloading.contains (id)) {
++                //  it is on its way already: wait for it
++                while (_downloading.contains (id))
++                    yield sleep_async (500);
++                return find_downloaded_video (folder, id);
++            }
++
++            var found = find_downloaded_video (folder, id);
++            if (found != null) {
++                Window.get_default ()?.show_toast (_("“%s” is already downloaded").printf (video.title), ((!) found).get_uri ());
++                return found;
++            }
++
++            _downloading.add (id);
++            var progress = Window.get_default ()?.show_toast (_("Downloading “%s”…").printf (video.title));
++            File? file = null;
++            try {
++                var downloaded = yield youtube_download_async (video, folder);
++                file = downloaded;
++                yield register_downloaded_file (downloaded);
++                progress?.dismiss ();
++                Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
++            } catch (Error e) {
++                progress?.dismiss ();
++                Window.get_default ()?.show_toast (_("Download failed: %s").printf (e.message));
++            } finally {
++                _downloading.remove (id);
++            }
++            return file;
++        }
++
++        /** Make a new file part of the library right away, like the files that are found in the music folder. */
++        private async void register_downloaded_file (File file) {
++            var known = _loader.find_cache (file.get_uri ()) != null;
++            var musics = new GenericArray<Music> (1);
++            yield _loader.load_files_async ({ file }, musics);
++            if (!known && musics.length > 0)
++                on_music_found (musics);
++        }
++
++        /** Let the user choose a playlist, download the video if needed and add it to the playlist. */
++        public async void add_youtube_to_playlist_async (YouTubeVideo video) {
++            var dialog = new PlaylistDialog (this);
++            var chosen = yield dialog.choose (Window.get_default ());
++            if (chosen == null)
++                return;
++            var file = yield download_youtube_async (video);
++            if (file == null)
++                return;
++
++            var playlist = new Playlist (video.title);
++            yield _loader.load_files_async ({ (!) file }, playlist.items);
++            if (playlist.length == 0) {
++                Window.get_default ()?.show_toast (_("Can't add “%s” to the playlist").printf (video.title));
++                return;
++            }
++            var list_uri = ((!) chosen).list_uri;
++            if (list_uri.length > 0) {
++                playlist.set_list_uri (list_uri);
++                var saved = yield add_playlist_to_file_async (playlist, true);
++                if (saved)
++                    Window.get_default ()?.show_toast (_("Added “%s” to “%s”").printf (video.title, playlist.title));
++            } else {
++                //  a new playlist: ask for its name and place
++                yield save_to_playlist_file_async (playlist);
++            }
++        }
++
+         public void play_next () {
+             current_item++;
+             _player.play ();
+@@ -591,7 +749,9 @@ namespace G4 {
+             var uris = new GenericArray<string> (count);
+             for (var i = 0; i < count; i++) {
+                 var music = (Music) _music_queue.get_item (i);
+-                uris.add (music.uri);
++                //  streams are not saved: their address is no use after a restart
++                if (!is_youtube_uri (music.uri))
++                    uris.add (music.uri);
+             }
+             var file = get_playing_list_file ();
+             var ret = yield run_async<bool> (() => save_playlist_file (file, uris, null, false), false, true);
+@@ -747,7 +907,8 @@ namespace G4 {
+                 if (!_single_loop)
+                     _current_uri = _next_uri.str;
+                 //  next_uri_start will be received soon later
+-                return _current_uri;
++                //  (a YouTube song can not be opened before its stream is looked up, so no gapless playing into it)
++                return is_youtube_uri (_current_uri) ? "" : _current_uri;
+             }
+         }
+ 
+@@ -910,7 +1071,7 @@ namespace G4 {
+             var count = _music_queue.get_n_items ();
+             for (var i = get_upcoming_start (); i < count; i++) {
+                 var music = (Music) _music_queue.get_item (i);
+-                if (_manual_songs.contains (music))
++                if (_manual_songs.contains (music) && !is_youtube_uri (music.uri))
+                     uris.add (music.uri);
+             }
+             //  a null terminated array is needed here
+@@ -994,7 +1155,8 @@ namespace G4 {
+         private void update_next_item () {
+             var next_music = (Music?) _current_list.get_item (_current_index + 1);
+             lock (_next_uri) {
+-                _next_uri.assign (next_music?.uri ?? "");
++                var next_uri = next_music?.uri ?? "";
++                _next_uri.assign (is_youtube_uri (next_uri) ? "" : next_uri);
+             }
+         }
+     }
+diff --git a/src/gresource.xml b/src/gresource.xml
+index 99249d7..4fadb1c 100644
+--- a/src/gresource.xml
++++ b/src/gresource.xml
+@@ -9,5 +9,6 @@
+     <!-- icons that themes may lack; GtkApplication looks them up under <base path>/icons -->
+     <file alias="icons/scalable/actions/queue-symbolic.svg">gtk/icons/queue-symbolic.svg</file>
+     <file alias="icons/scalable/actions/queue-drag-handle-symbolic.svg">gtk/icons/queue-drag-handle-symbolic.svg</file>
++    <file alias="icons/scalable/actions/discover-symbolic.svg">gtk/icons/discover-symbolic.svg</file>
+   </gresource>
+ </gresources>
+diff --git a/src/gst/gst-player.vala b/src/gst/gst-player.vala
+index fab210e..6e03136 100644
+--- a/src/gst/gst-player.vala
++++ b/src/gst/gst-player.vala
+@@ -114,7 +114,38 @@ namespace G4 {
+                 return _state;
+             }
+             set {
+-                _pipeline?.set_state (value);
++                if (_deferred && (value == Gst.State.PLAYING || value == Gst.State.PAUSED))
++                    _deferred_state = value;
++                else
++                    _pipeline?.set_state (value);
++            }
++        }
++
++        //  The address of the song is not known yet (a stream that has to be looked up first).
++        //  Play and pause are only remembered until `finish_deferred` gives the address.
++        private bool _deferred = false;
++        private Gst.State _deferred_state = Gst.State.PAUSED;
++
++        public bool deferred {
++            get {
++                return _deferred;
++            }
++        }
++
++        public void defer () {
++            _deferred = true;
++            _deferred_state = Gst.State.PAUSED;
++        }
++
++        /** Go on with the address that was waited for, or give up (null) and stay stopped. */
++        public void finish_deferred (string? stream_uri) {
++            if (!_deferred)
++                return;
++            _deferred = false;
++            if (stream_uri != null) {
++                var wanted = _deferred_state;
++                uri = (!) stream_uri;
++                state = wanted;
+             }
+         }
+ 
+@@ -123,6 +154,7 @@ namespace G4 {
+                 return _current_uri;
+             }
+             set {
++                _deferred = false;
+                 _current_uri = value;
+                 if (_pipeline != null) {
+                     ((!)_pipeline).uri = value;
+@@ -206,11 +238,11 @@ namespace G4 {
+         public double volume { get; set; }
+ 
+         public void play () {
+-            _pipeline?.set_state (Gst.State.PLAYING);
++            state = Gst.State.PLAYING;
+         }
+ 
+         public void pause () {
+-            _pipeline?.set_state (Gst.State.PAUSED);
++            state = Gst.State.PAUSED;
+         }
+ 
+         public void seek (Gst.ClockTime position) {
+diff --git a/src/gtk/icons/discover-symbolic.svg b/src/gtk/icons/discover-symbolic.svg
+new file mode 100644
+index 0000000..9df103c
+--- /dev/null
++++ b/src/gtk/icons/discover-symbolic.svg
+@@ -0,0 +1,4 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<svg height="16px" viewBox="0 0 16 16" width="16px" xmlns="http://www.w3.org/2000/svg">
++    <path d="m 8 1 a 7 7 0 1 1 0 14 a 7 7 0 1 1 0 -14 z m 0 1.5 a 5.5 5.5 0 1 0 0 11 a 5.5 5.5 0 1 0 0 -11 z m 3.5 2 l -2.37 4.63 l -4.63 2.37 l 2.37 -4.63 z" fill="#2e3436" fill-rule="evenodd"/>
++</svg>
+diff --git a/src/meson.build b/src/meson.build
+index 72ce5f0..f8fdbb6 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -10,6 +10,7 @@ sources = [
+   'gst/tag-parser.vala',
+   'ui/conflict-window.vala',
+   'ui/dialogs.vala',
++  'ui/discover-panel.vala',
+   'ui/leaflet.vala',
+   'ui/mini-bar.vala',
+   'ui/music-list.vala',
+@@ -45,6 +46,7 @@ sources = [
+   'utils/portal.vala',
+   'utils/tag-cache.vala',
+   'utils/thumbnailer.vala',
++  'utils/youtube.vala',
+ ]
+ 
+ conf = configuration_data()
+diff --git a/src/ui/discover-panel.vala b/src/ui/discover-panel.vala
+new file mode 100644
+index 0000000..85233f6
+--- /dev/null
++++ b/src/ui/discover-panel.vala
+@@ -0,0 +1,303 @@
++namespace G4 {
++
++    /** "1.2M views", "523K views", "1,234 views" ... */
++    public string format_view_count (int64 views) {
++        if (views < 0)
++            return "";
++        string number;
++        if (views >= 1000000000) {
++            number = compact_number (views / 1e9, "B");
++        } else if (views >= 1000000) {
++            number = compact_number (views / 1e6, "M");
++        } else if (views >= 10000) {
++            number = "%dK".printf ((int) (views / 1000));
++        } else {
++            number = views.to_string ();
++        }
++        return ngettext ("%s view", "%s views", (ulong) (views > 1000 ? 1000 : views)).printf (number);
++    }
++
++    private string compact_number (double value, string suffix) {
++        //  one decimal below 10 ("1.2M"), none above ("12M")
++        return value < 10 ? "%.1f%s".printf (value, suffix) : "%d%s".printf ((int) value, suffix);
++    }
++
++    /**
++     * One search result: the title, the uploader, the number of views and the length.
++     * Clicking anywhere on it (or its play button) plays it, the menu button has Download and Add to Playlist.
++     */
++    public class DiscoverCard : Gtk.Box {
++        private Gtk.Label _title = new Gtk.Label ("");
++        private Gtk.Label _uploader = new Gtk.Label ("");
++        private Gtk.Label _views = new Gtk.Label ("");
++        private Gtk.Label _duration = new Gtk.Label ("");
++        private YouTubeVideo? _video = null;
++
++        public signal void play (YouTubeVideo video);
++        public signal void download (YouTubeVideo video);
++        public signal void add_to_playlist (YouTubeVideo video);
++
++        public DiscoverCard () {
++            Object (orientation: Gtk.Orientation.HORIZONTAL, spacing: 12);
++            add_css_class ("card");
++            margin_start = margin_end = 12;
++            margin_top = margin_bottom = 4;
++
++            var play_btn = new Gtk.Button.from_icon_name ("media-playback-start-symbolic");
++            play_btn.tooltip_text = _("Play");
++            play_btn.valign = Gtk.Align.CENTER;
++            play_btn.margin_start = 8;
++            play_btn.add_css_class ("circular");
++            play_btn.clicked.connect (() => {
++                if (_video != null)
++                    play ((!) _video);
++            });
++            append (play_btn);
++
++            _title.xalign = 0;
++            _title.ellipsize = Pango.EllipsizeMode.END;
++            _title.add_css_class ("heading");
++            _uploader.xalign = 0;
++            _uploader.ellipsize = Pango.EllipsizeMode.END;
++            _uploader.add_css_class ("dim-label");
++            var texts = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
++            texts.hexpand = true;
++            texts.valign = Gtk.Align.CENTER;
++            texts.margin_top = texts.margin_bottom = 10;
++            texts.append (_title);
++            texts.append (_uploader);
++            append (texts);
++
++            _views.xalign = 1;
++            _duration.xalign = 1;
++            _views.add_css_class ("dim-label");
++            _views.add_css_class ("numeric");
++            _duration.add_css_class ("numeric");
++            var numbers = new Gtk.Box (Gtk.Orientation.VERTICAL, 2);
++            numbers.valign = Gtk.Align.CENTER;
++            numbers.halign = Gtk.Align.END;
++            numbers.append (_views);
++            numbers.append (_duration);
++            append (numbers);
++
++            var menu = new Menu ();
++            menu.append (_("Download"), "card.download");
++            menu.append (_("Add to Playlist…"), "card.add-to-playlist");
++            var more_btn = new Gtk.MenuButton ();
++            more_btn.icon_name = "view-more-symbolic";
++            more_btn.tooltip_text = _("More");
++            more_btn.menu_model = menu;
++            more_btn.valign = Gtk.Align.CENTER;
++            more_btn.margin_end = 8;
++            more_btn.add_css_class ("flat");
++            more_btn.add_css_class ("circular");
++            append (more_btn);
++
++            var download_action = new SimpleAction ("download", null);
++            download_action.activate.connect (() => {
++                if (_video != null)
++                    download ((!) _video);
++            });
++            var add_action = new SimpleAction ("add-to-playlist", null);
++            add_action.activate.connect (() => {
++                if (_video != null)
++                    add_to_playlist ((!) _video);
++            });
++            var actions = new SimpleActionGroup ();
++            actions.add_action (download_action);
++            actions.add_action (add_action);
++            insert_action_group ("card", actions);
++        }
++
++        public YouTubeVideo? video {
++            get {
++                return _video;
++            }
++            set {
++                _video = value;
++                if (value != null) {
++                    var v = (!) value;
++                    _title.label = v.title;
++                    _title.tooltip_text = v.title;
++                    _uploader.label = v.uploader;
++                    _views.label = format_view_count (v.views);
++                    _duration.label = format_time (v.duration);
++                }
++            }
++        }
++    }
++
++    /**
++     * The "Discover" page: a search bar that slides open, and below it the YouTube results.
++     */
++    public class DiscoverPanel : Gtk.Box {
++        private Application _app;
++        private Gtk.Revealer _search_revealer = new Gtk.Revealer ();
++        private Gtk.SearchEntry _entry = new Gtk.SearchEntry ();
++        private Gtk.Revealer _loading_revealer = new Gtk.Revealer ();
++        private Gtk.Stack _stack = new Gtk.Stack ();
++        private Adw.StatusPage _status = new Adw.StatusPage ();
++        private Gtk.ScrolledWindow _scroller = new Gtk.ScrolledWindow ();
++        private ListStore _store = new ListStore (typeof (YouTubeVideo));
++        private Cancellable? _search_cancel = null;
++        private string _last_query = "";
++
++        public DiscoverPanel (Application app) {
++            Object (orientation: Gtk.Orientation.VERTICAL, spacing: 0);
++            _app = app;
++            hexpand = true;
++            vexpand = true;
++
++            _entry.hexpand = true;
++#if GTK_4_10
++            _entry.placeholder_text = _("Search YouTube");
++#endif
++            _entry.activate.connect (on_entry_activate);
++            _entry.stop_search.connect (() => _entry.text = "");
++            var search_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 0);
++            search_box.margin_start = search_box.margin_end = 12;
++            search_box.margin_top = search_box.margin_bottom = 6;
++            search_box.append (_entry);
++            _search_revealer.transition_type = Gtk.RevealerTransitionType.SLIDE_DOWN;
++            _search_revealer.child = search_box;
++            append (_search_revealer);
++
++            //  shown while the stream of the song that was clicked is looked up
++            var loading_box = new Gtk.Box (Gtk.Orientation.HORIZONTAL, 8);
++            loading_box.halign = Gtk.Align.CENTER;
++            loading_box.margin_bottom = 6;
++            var spinner = new Gtk.Spinner ();
++            spinner.spinning = true;
++            loading_box.append (spinner);
++            loading_box.append (new Gtk.Label (_("Loading audio…")));
++            _loading_revealer.transition_type = Gtk.RevealerTransitionType.SLIDE_DOWN;
++            _loading_revealer.child = loading_box;
++            append (_loading_revealer);
++            app.stream_loading_changed.connect ((loading) => _loading_revealer.reveal_child = loading);
++
++            var factory = new Gtk.SignalListItemFactory ();
++            factory.setup.connect ((obj) => {
++                var item = (Gtk.ListItem) obj;
++                var card = new DiscoverCard ();
++                card.play.connect (play_video);
++                card.download.connect (download_video);
++                card.add_to_playlist.connect (add_video_to_playlist);
++                item.child = card;
++            });
++            factory.bind.connect ((obj) => {
++                var item = (Gtk.ListItem) obj;
++                ((DiscoverCard) item.child).video = item.item as YouTubeVideo;
++            });
++            var list = new Gtk.ListView (new Gtk.NoSelection (_store), factory);
++            list.single_click_activate = true;
++            list.activate.connect ((position) => {
++                var video = _store.get_item (position) as YouTubeVideo;
++                if (video != null)
++                    play_video ((!) video);
++            });
++            _scroller.child = list;
++            _scroller.hscrollbar_policy = Gtk.PolicyType.NEVER;
++            _scroller.vexpand = true;
++
++            var spinner_big = new Gtk.Spinner ();
++            spinner_big.spinning = true;
++            spinner_big.halign = spinner_big.valign = Gtk.Align.CENTER;
++            spinner_big.set_size_request (32, 32);
++
++            _status.vexpand = true;
++            _stack.add_named (_status, "status");
++            _stack.add_named (spinner_big, "loading");
++            _stack.add_named (_scroller, "results");
++            _stack.vexpand = true;
++            show_hint ();
++
++            var clamp = new Adw.Clamp ();
++            clamp.maximum_size = 900;
++            clamp.tightening_threshold = 700;
++            clamp.vexpand = true;
++            clamp.child = _stack;
++            append (clamp);
++        }
++
++        /** The page was opened: slide the search bar open and put the cursor in it. */
++        public void show_search () {
++            _search_revealer.reveal_child = true;
++            if (_store.get_n_items () == 0 && _search_cancel == null)
++                show_hint ();
++            run_idle_once (() => _entry.grab_focus ());
++        }
++
++        private void show_message (string icon, string title, string description) {
++            _status.icon_name = icon;
++            _status.title = title;
++            _status.description = description;
++            _stack.visible_child_name = "status";
++        }
++
++        private void show_hint () {
++            if (youtube_available ()) {
++                show_message ("discover-symbolic", _("Discover"),
++                              _("Search YouTube and play what you find. Press Enter to search."));
++            } else {
++                show_message ("dialog-warning-symbolic", _("yt-dlp is not installed"),
++                              _("Discover needs yt-dlp to search and play YouTube. Install it and try again."));
++            }
++        }
++
++        private void on_entry_activate () {
++            var query = _entry.text.strip ();
++            if (query.length > 0)
++                search.begin (query, (obj, res) => search.end (res));
++        }
++
++        private async void search (string query) {
++            _search_cancel?.cancel ();
++            var cancel = new Cancellable ();
++            _search_cancel = cancel;
++            _last_query = query;
++            _stack.visible_child_name = "loading";
++
++            GenericArray<YouTubeVideo>? videos = null;
++            string? failure = null;
++            var missing = false;
++            try {
++                videos = yield youtube_search_async (query, cancel);
++            } catch (Error e) {
++                failure = e.message;
++                missing = e is YouTubeError.NOT_INSTALLED;
++            }
++            if (cancel.is_cancelled ())
++                return; // a newer search took over
++
++            _search_cancel = null;
++            if (videos != null) {
++                var found = (!) videos;
++                _store.splice (0, _store.get_n_items (), (Object[]) found.data);
++                if (found.length > 0) {
++                    _scroller.vadjustment.value = 0;
++                    _stack.visible_child_name = "results";
++                } else {
++                    show_message ("system-search-symbolic", _("No results"),
++                                  _("Nothing was found for “%s”.").printf (_last_query));
++                }
++            } else if (missing) {
++                show_hint ();
++            } else {
++                _store.remove_all ();
++                show_message ("dialog-error-symbolic", _("Search failed"), failure ?? "");
++            }
++        }
++
++        private void play_video (YouTubeVideo video) {
++            _app.play_youtube (video);
++        }
++
++        private void download_video (YouTubeVideo video) {
++            _app.download_youtube_async.begin (video, (obj, res) => _app.download_youtube_async.end (res));
++        }
++
++        private void add_video_to_playlist (YouTubeVideo video) {
++            _app.add_youtube_to_playlist_async.begin (video, (obj, res) => _app.add_youtube_to_playlist_async.end (res));
++        }
++    }
++}
+diff --git a/src/ui/music-widgets.vala b/src/ui/music-widgets.vala
+index 934b8c7..7866980 100644
+--- a/src/ui/music-widgets.vala
++++ b/src/ui/music-widgets.vala
+@@ -5,6 +5,7 @@ namespace G4 {
+         public const string ARTIST = "artist";
+         public const string PLAYING = "playing";
+         public const string PLAYLIST = "playlist";
++        public const string DISCOVER = "discover";
+     }
+ 
+     public class MusicWidget : Gtk.Box {
+diff --git a/src/ui/store-panel.vala b/src/ui/store-panel.vala
+index e4127e8..f305511 100644
+--- a/src/ui/store-panel.vala
++++ b/src/ui/store-panel.vala
+@@ -46,6 +46,9 @@ namespace G4 {
+         private Stack _album_stack = new Stack ();
+         private Stack _artist_stack = new Stack ();
+         private Stack _playlist_stack = new Stack ();
++        private DiscoverPanel _discover;
++        private Gtk.Widget _key_capture;
++        private Gtk.Widget _no_key_capture = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+         private MiniBar _mini_bar = new MiniBar ();
+         private Gtk.StackSwitcher _switcher_top = new Gtk.StackSwitcher ();
+         private Gtk.StackSwitcher _switcher_btm = new Gtk.StackSwitcher ();
+@@ -79,7 +82,8 @@ namespace G4 {
+             _loading_paintable = thumbnailer.create_simple_text_paintable ("...", Thumbnailer.ICON_SIZE);
+ 
+             search_btn.toggled.connect (on_search_btn_toggled);
+-            search_bar.key_capture_widget = win.content;
++            _key_capture = win.content;
++            search_bar.key_capture_widget = _key_capture;
+             search_entry.search_changed.connect (on_search_text_changed);
+ 
+             _main_list = create_main_music_list ();
+@@ -103,6 +107,10 @@ namespace G4 {
+             _playlist_stack.bind_property ("visible-child", this, "visible-child");
+             stack_view.add_titled (_playlist_stack.widget, PageName.PLAYLIST, _("Playlists")).icon_name = "view-list-symbolic";
+ 
++            //  after the (hidden) Playlists tab, so the tabs read: Playing, Artists, Albums, Discover
++            _discover = new DiscoverPanel (app);
++            stack_view.add_titled (_discover, PageName.DISCOVER, _("Discover")).icon_name = "discover-symbolic";
++
+             stack_view.transition_type = Gtk.StackTransitionType.SLIDE_LEFT_RIGHT;
+             stack_view.bind_property ("visible-child", this, "visible-child");
+ 
+@@ -180,6 +188,7 @@ namespace G4 {
+                     update_visible_stack ();
+                 }
+                 save_if_modified (true);
++                show_discover_mode (stack_view.visible_child == _discover);
+ 
+                 if (value == stack_view.visible_child) {
+                     var stack = get_current_stack ();
+@@ -263,10 +272,30 @@ namespace G4 {
+         }
+ 
+         public bool toggle_search () {
++            if (stack_view.visible_child == _discover) {
++                _discover.show_search ();
++                return true;
++            }
+             search_btn.active = ! search_btn.active;
+             return search_btn.active;
+         }
+ 
++        /**
++         * The Discover page has its own search bar: the search and sort buttons of the library lists
++         * are not for it, and typing must not open the search bar of the library.
++         */
++        private void show_discover_mode (bool discovering) {
++            search_btn.visible = !discovering;
++            //  a widget that is not shown gets no key presses, so nothing is captured
++            search_bar.key_capture_widget = discovering ? _no_key_capture : _key_capture;
++            if (discovering) {
++                search_btn.active = false;
++                sort_btn.visible = false;
++                indicator.visible = false;
++                _discover.show_search ();
++            }
++        }
++
+         private void bind_music_list_properties (MusicList list, bool editable = false) {
+             _app.settings.bind ("compact-playlist", list, "compact-list", SettingsBindFlags.DEFAULT);
+             _app.settings.bind ("single-click-activate", list, "single-click-activate", SettingsBindFlags.DEFAULT);
+@@ -487,6 +516,9 @@ namespace G4 {
+         }
+ 
+         private void save_current_page () {
++            //  Discover is not a page of the library, the page that was open before stays the one to restore
++            if (stack_view.visible_child == _discover)
++                return;
+             var paths = new GenericArray<string> (4);
+             var stack = get_current_stack ();
+             if (stack != null) {
+diff --git a/src/ui/window.vala b/src/ui/window.vala
+index 8e0b468..b7177e8 100644
+--- a/src/ui/window.vala
++++ b/src/ui/window.vala
+@@ -150,7 +150,7 @@ namespace G4 {
+             }
+         }
+ 
+-        public void show_toast (string message, string? uri = null) {
++        public Adw.Toast show_toast (string message, string? uri = null) {
+             var toast = new Adw.Toast (message);
+             if (uri != null) {
+                 toast.action_name = ACTION_APP + ACTION_SHOW_FILE;
+@@ -158,6 +158,7 @@ namespace G4 {
+                 toast.button_label = _("Show");
+             }
+             _toast.add_toast (toast);
++            return toast;
+         }
+ 
+         public void start_search (string text, uint mode = SearchMode.ANY) {
+diff --git a/src/utils/youtube.vala b/src/utils/youtube.vala
+new file mode 100644
+index 0000000..db92157
+--- /dev/null
++++ b/src/utils/youtube.vala
+@@ -0,0 +1,276 @@
++namespace G4 {
++
++    /**
++     * YouTube support for "Discover". Everything is done by the `yt-dlp` program, which has to be installed.
++     *
++     * A YouTube song in the play queue has the address `youtube://<video id>`. The address of the audio stream
++     * is only looked up when the song is played, because it stops working after a few hours.
++     */
++
++    public const string YOUTUBE_SCHEME = "youtube://";
++
++    /** How many results a search asks for. Shorts are removed afterwards, so ask for more than is shown. */
++    private const int SEARCH_COUNT = 40;
++    /** Videos that are not longer than this are treated as shorts. */
++    private const int MAX_SHORT_SECONDS = 60;
++    /** A looked up stream address is used again for this long (in microseconds). */
++    private const int64 STREAM_CACHE_TIME = 20 * 60 * 1000000;
++    private const string FIELD_SEPARATOR = "\x1f";
++
++    public errordomain YouTubeError {
++        NOT_INSTALLED,
++        FAILED
++    }
++
++    public inline bool is_youtube_uri (string uri) {
++        return uri.has_prefix (YOUTUBE_SCHEME);
++    }
++
++    public inline string youtube_uri (string video_id) {
++        return YOUTUBE_SCHEME + video_id;
++    }
++
++    public inline string youtube_id (string uri) {
++        return uri.substring (YOUTUBE_SCHEME.length);
++    }
++
++    public inline string youtube_watch_url (string video_id) {
++        return "https://www.youtube.com/watch?v=" + video_id;
++    }
++
++    public bool youtube_available () {
++        return Environment.find_program_in_path ("yt-dlp") != null;
++    }
++
++    /** A video id is 11 characters of letters, digits, '-' and '_'. */
++    private bool is_video_id (string id) {
++        if (id.length != 11)
++            return false;
++        for (var i = 0; i < id.length; i++) {
++            var c = id[i];
++            if (!(c.isalnum () || c == '-' || c == '_'))
++                return false;
++        }
++        return true;
++    }
++
++    /** One search result. */
++    public class YouTubeVideo : Object {
++        public string id = "";
++        public string title = "";
++        public string uploader = "";
++        public int64 views = -1; // -1: not known
++        public int duration = 0; // in seconds
++
++        public Music to_music () {
++            return new YouTubeMusic (this);
++        }
++    }
++
++    /** A YouTube song in the play queue. */
++    public class YouTubeMusic : Music {
++        public YouTubeMusic (YouTubeVideo video) {
++            base (youtube_uri (video.id), video.title, 0);
++            artist = video.uploader.length > 0 ? video.uploader : UNKNOWN_ARTIST;
++            album = "YouTube";
++            _title_key = title.collate_key_for_filename ();
++            _artist_key = artist.collate_key_for_filename ();
++        }
++    }
++
++    /**
++     * Reads the output of the search: one video per line, the fields separated by 0x1f
++     * (id, title, uploader, views, duration, url). Shorts and videos without a length
++     * (live streams, premieres that did not start yet) are left out.
++     */
++    public GenericArray<YouTubeVideo> parse_youtube_search (string output) {
++        var videos = new GenericArray<YouTubeVideo> ();
++        var seen = new GenericSet<string> (str_hash, str_equal);
++        foreach (unowned var line in output.split ("\n")) {
++            var fields = line.split (FIELD_SEPARATOR);
++            if (fields.length < 6)
++                continue;
++            var id = fields[0].strip ();
++            var title = fields[1].strip ();
++            if (!is_video_id (id) || title.length == 0 || seen.contains (id))
++                continue;
++            if (fields[5].contains ("/shorts/"))
++                continue;
++            double seconds = 0;
++            if (!double.try_parse (fields[4].strip (), out seconds) || seconds <= MAX_SHORT_SECONDS)
++                continue;
++
++            var video = new YouTubeVideo ();
++            video.id = id;
++            video.title = title;
++            video.duration = (int) seconds;
++            var uploader = fields[2].strip ();
++            //  yt-dlp writes NA for what it does not know
++            video.uploader = strcmp (uploader, "NA") != 0 ? uploader : "";
++            int64 views = -1;
++            if (int64.try_parse (fields[3].strip (), out views) && views >= 0)
++                video.views = views;
++            seen.add (id);
++            videos.add (video);
++        }
++        return videos;
++    }
++
++    private class ProcessResult {
++        public int status = -1;
++        public string output = "";
++        public string errors = "";
++    }
++
++    /** The last error line of yt-dlp, short enough to show to the user. */
++    private string short_error (string errors) {
++        var message = "";
++        foreach (unowned var line in errors.split ("\n")) {
++            var text = line.strip ();
++            if (text.has_prefix ("ERROR:"))
++                message = text.substring (6).strip ();
++            else if (message.length == 0 && text.length > 0)
++                message = text;
++        }
++        if (message.char_count () > 300)
++            message = message.substring (0, message.index_of_nth_char (300)) + "…";
++        return message;
++    }
++
++    private async ProcessResult run_yt_dlp_async (string[] args, Cancellable? cancellable) throws Error {
++        var program = Environment.find_program_in_path ("yt-dlp");
++        if (program == null)
++            throw new YouTubeError.NOT_INSTALLED (_("yt-dlp is not installed"));
++
++        var argv = new string[args.length + 1];
++        argv[0] = (!) program;
++        for (var i = 0; i < args.length; i++)
++            argv[i + 1] = args[i];
++
++        var process = new Subprocess.newv (argv, SubprocessFlags.STDOUT_PIPE | SubprocessFlags.STDERR_PIPE);
++        ulong handler = 0;
++        if (cancellable != null)
++            handler = ((!) cancellable).cancelled.connect (() => process.force_exit ());
++
++        string? output = null, errors = null;
++        try {
++            yield process.communicate_utf8_async (null, null, out output, out errors);
++        } finally {
++            if (handler != 0)
++                ((!) cancellable).disconnect (handler);
++        }
++        if (cancellable?.is_cancelled () ?? false)
++            throw new IOError.CANCELLED ("Cancelled");
++
++        var result = new ProcessResult ();
++        result.status = process.get_if_exited () ? process.get_exit_status () : -1;
++        result.output = output ?? "";
++        result.errors = errors ?? "";
++        return result;
++    }
++
++    public async GenericArray<YouTubeVideo> youtube_search_async (string query, Cancellable? cancellable = null) throws Error {
++        var result = yield run_yt_dlp_async ({
++            "--flat-playlist", "--no-warnings", "--socket-timeout", "15",
++            "--print", string.joinv (FIELD_SEPARATOR, {
++                "%(id)s", "%(title)s", "%(channel,uploader)s", "%(view_count)s", "%(duration)s", "%(url)s"
++            }),
++            "ytsearch%d:%s".printf (SEARCH_COUNT, query)
++        }, cancellable);
++
++        var videos = parse_youtube_search (result.output);
++        if (videos.length == 0 && result.status != 0)
++            throw new YouTubeError.FAILED (short_error (result.errors));
++        return videos;
++    }
++
++    /** Looks up the address of the audio stream of a video and remembers it for a while. */
++    public class YouTubeResolver : Object {
++        private class Entry {
++            public string url = "";
++            public int64 until = 0;
++        }
++
++        private HashTable<string, Entry> _cache = new HashTable<string, Entry> (str_hash, str_equal);
++
++        public async string resolve_async (string video_id, Cancellable? cancellable = null) throws Error {
++            Entry? cached = _cache.lookup (video_id);
++            if (cached != null && ((!) cached).until > get_monotonic_time ())
++                return ((!) cached).url;
++
++            var result = yield run_yt_dlp_async ({
++                "-f", "bestaudio/best", "-g", "--no-playlist", "--no-warnings", "--socket-timeout", "15",
++                youtube_watch_url (video_id)
++            }, cancellable);
++
++            string? url = null;
++            foreach (unowned var line in result.output.split ("\n")) {
++                var text = line.strip ();
++                if (text.has_prefix ("http")) {
++                    url = text;
++                    break;
++                }
++            }
++            if (url == null) {
++                var message = result.status != 0 ? short_error (result.errors) : "";
++                throw new YouTubeError.FAILED (message.length > 0 ? message : _("No audio stream found"));
++            }
++
++            var entry = new Entry ();
++            entry.url = (!) url;
++            entry.until = get_monotonic_time () + STREAM_CACHE_TIME;
++            _cache.insert (video_id, entry);
++            return entry.url;
++        }
++    }
++
++    /**
++     * Finds the file of a video that was downloaded before. The name of a downloaded file ends with
++     * "[<video id>]" in front of its extension, that is how it is told from other files.
++     */
++    public File? find_downloaded_video (File folder, string video_id) {
++        var marker = "[%s].".printf (video_id);
++        try {
++            var children = folder.enumerate_children (FileAttribute.STANDARD_NAME, FileQueryInfoFlags.NONE);
++            FileInfo? info = null;
++            while ((info = children.next_file ()) != null) {
++                unowned var name = ((!) info).get_name ();
++                //  partial downloads and the extra files of yt-dlp do not count
++                if (name.contains (marker) && !name.has_suffix (".part") && !name.has_suffix (".ytdl")
++                        && !name.has_suffix (".json") && !name.has_suffix (".jpg") && !name.has_suffix (".webp")
++                        && !name.has_suffix (".png") && name.index_of (".temp.") < 0)
++                    return folder.get_child (name);
++            }
++        } catch (Error e) {
++        }
++        return null;
++    }
++
++    /** Downloads the audio of a video into `folder`, as m4a when possible. Returns the file. */
++    public async File youtube_download_async (YouTubeVideo video, File folder, Cancellable? cancellable = null) throws Error {
++        var path = folder.get_path ();
++        if (path == null)
++            throw new YouTubeError.FAILED (_("The music folder is not a local folder"));
++        try {
++            folder.make_directory_with_parents ();
++        } catch (Error e) {
++            if (!(e is IOError.EXISTS))
++                throw e;
++        }
++
++        //  "%" has a meaning in the output template, so it is doubled in the folder name
++        var template = Path.build_filename (((!) path).replace ("%", "%%"), "%(title).150B [%(id)s].%(ext)s");
++        var result = yield run_yt_dlp_async ({
++            "-f", "bestaudio[ext=m4a]/bestaudio", "--embed-metadata", "--no-playlist", "--no-warnings",
++            "--socket-timeout", "15", "-o", template, youtube_watch_url (video.id)
++        }, cancellable);
++
++        //  Only the file counts: embedding the tags can fail (no ffmpeg) after the download was done
++        var file = find_downloaded_video (folder, video.id);
++        if (file == null) {
++            var message = short_error (result.errors);
++            throw new YouTubeError.FAILED (message.length > 0 ? message : _("The download failed"));
++        }
++        return (!) file;
++    }
++}

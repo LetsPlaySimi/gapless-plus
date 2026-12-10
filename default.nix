@@ -12,8 +12,12 @@ pkgs.gapless.overrideAttrs (old: {
   # needed so the sftp/ftp backends are found at runtime
   buildInputs = (old.buildInputs or []) ++ [ pkgs.gvfs ];
   mesonFlags = (old.mesonFlags or []) ++ [ "-Ddiscord_client_id=1579227738810884238" ];
+  # Discover runs yt-dlp to search, stream and download from YouTube
+  preFixup = (old.preFixup or "") + ''
+    gappsWrapperArgs+=(--prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.yt-dlp ]})
+  '';
   meta = old.meta // {
-    description = "Gapless fork with a Spotify-style playlist layout and server sync";
+    description = "Gapless fork with a Spotify-style playlist layout, server sync and YouTube discovery";
     homepage = "https://github.com/LetsPlaySimi/gapless-plus";
   };
 })
