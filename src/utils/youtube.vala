@@ -10,7 +10,7 @@ namespace G4 {
     public const string YOUTUBE_SCHEME = "youtube://";
 
     /** How many results a search asks for. Shorts are removed afterwards, so ask for more than is shown. */
-    private const int SEARCH_COUNT = 40;
+    public const int SEARCH_COUNT = 40;
     /** Videos that are not longer than this are treated as shorts. */
     private const int MAX_SHORT_SECONDS = 60;
     /** A looked up stream address is used again for this long (in microseconds). */
@@ -175,13 +175,14 @@ namespace G4 {
         return result;
     }
 
-    public async GenericArray<YouTubeVideo> youtube_search_async (string query, Cancellable? cancellable = null) throws Error {
+    public async GenericArray<YouTubeVideo> youtube_search_async (string query, Cancellable? cancellable = null,
+                                                                  int count = SEARCH_COUNT) throws Error {
         var result = yield run_yt_dlp_async ({
             "--flat-playlist", "--no-warnings", "--socket-timeout", "15",
             "--print", string.joinv (FIELD_SEPARATOR, {
                 "%(id)s", "%(title)s", "%(channel,uploader)s", "%(view_count)s", "%(duration)s", "%(url)s"
             }),
-            "ytsearch%d:%s".printf (SEARCH_COUNT, query)
+            "ytsearch%d:%s".printf (count, query)
         }, cancellable);
 
         var videos = parse_youtube_search (result.output);
@@ -341,7 +342,7 @@ namespace G4 {
 
         //  The tags can fail (no ffmpeg) after the download was done. That is no problem for a plain download,
         //  but the user asked for these tags: tell that they are missing, the file stays.
-        if (info != null && result.status != 0) {
+        if (info != null && result.status != 0 && find_downloaded_video (folder, video.id) != null) {
             var message = short_error (result.errors);
             throw new YouTubeError.FAILED (_("The info could not be saved: %s").printf (message.length > 0 ? message : _("unknown error")));
         }

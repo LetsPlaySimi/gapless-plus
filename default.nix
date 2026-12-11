@@ -10,7 +10,7 @@ pkgs.gapless.overrideAttrs (old: {
     filter = path: type: !(builtins.elem (baseNameOf path) [ "build" ".flatpak-builder" ]);
   };
   # needed so the sftp/ftp backends are found at runtime
-  buildInputs = (old.buildInputs or []) ++ [ pkgs.gvfs ];
+  buildInputs = (old.buildInputs or []) ++ [ pkgs.gvfs pkgs.libsoup_3 pkgs.json-glib pkgs.glib-networking ];
   mesonFlags = (old.mesonFlags or []) ++ [ "-Ddiscord_client_id=1579227738810884238" ];
   # Discover runs yt-dlp to search, stream and download from YouTube
   preFixup = (old.preFixup or "") + ''

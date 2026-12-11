@@ -17,6 +17,10 @@ src/ui/playlist-sidebar.vala
 src/utils/playlist-share.vala
 src/ui/preferences.vala
 src/ui/discover-panel.vala
+src/ui/import-dialog.vala
+src/utils/spotify.vala
+src/utils/import-match.vala
+src/utils/playlist-import.vala
 src/ui/queue-panel.vala
 src/ui/store-panel.vala
 src/ui/taglist-dialog.vala

@@ -625,6 +625,23 @@ namespace G4 {
          * into a file that was downloaded before.
          */
         public async File? download_youtube_async (YouTubeVideo video, YouTubeInfo? info = null) {
+            string? failure = null;
+            return yield download_youtube_core_async (video, info, false, null, out failure);
+        }
+
+        /**
+         * The same without toasts, for many downloads at once (the import of a playlist). Can be cancelled.
+         * Returns the file, or null if it failed. `failure` says what went wrong: also if a file was returned,
+         * because only its tags could not be written (no ffmpeg).
+         */
+        public async File? download_youtube_quiet_async (YouTubeVideo video, YouTubeInfo? info, Cancellable? cancellable,
+                                                         out string? failure) {
+            return yield download_youtube_core_async (video, info, true, cancellable, out failure);
+        }
+
+        private async File? download_youtube_core_async (YouTubeVideo video, YouTubeInfo? info, bool quiet,
+                                                         Cancellable? cancellable, out string? failure) {
+            failure = null;
             var folder = youtube_folder;
             var id = video.id;
             if (_downloading.contains (id)) {
@@ -636,31 +653,62 @@ namespace G4 {
 
             var found = find_downloaded_video (folder, id);
             if (found != null && info == null) {
-                Window.get_default ()?.show_toast (_("“%s” is already downloaded").printf (video.title), ((!) found).get_uri ());
+                if (!quiet)
+                    Window.get_default ()?.show_toast (_("“%s” is already downloaded").printf (video.title), ((!) found).get_uri ());
                 return found;
             }
 
             _downloading.add (id);
-            var progress = Window.get_default ()?.show_toast (found != null
-                ? _("Correcting the info of “%s”…").printf (video.title) : _("Downloading “%s”…").printf (video.title));
+            Adw.Toast? progress = null;
+            if (!quiet) {
+                progress = Window.get_default ()?.show_toast (found != null
+                    ? _("Correcting the info of “%s”…").printf (video.title) : _("Downloading “%s”…").printf (video.title));
+            }
             File? file = null;
             try {
-                var downloaded = yield youtube_download_async (video, folder, info);
+                var downloaded = yield youtube_download_async (video, folder, info, cancellable);
                 file = downloaded;
                 progress?.dismiss ();
                 if (found != null) {
                     yield refresh_tags_async (downloaded);
-                    Window.get_default ()?.show_toast (_("Corrected the info of “%s”").printf (video.title), downloaded.get_uri ());
+                    if (!quiet)
+                        Window.get_default ()?.show_toast (_("Corrected the info of “%s”").printf (video.title), downloaded.get_uri ());
                 } else {
                     yield register_downloaded_file (downloaded);
-                    Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
+                    if (!quiet)
+                        Window.get_default ()?.show_toast (_("Downloaded “%s”").printf (video.title), downloaded.get_uri ());
                 }
             } catch (Error e) {
                 progress?.dismiss ();
-                Window.get_default ()?.show_toast (_("Download failed: %s").printf (e.message));
+                failure = e.message;
+                if (!quiet) {
+                    Window.get_default ()?.show_toast (_("Download failed: %s").printf (e.message));
+                } else if (info != null && (cancellable == null || !((!) cancellable).is_cancelled ())) {
+                    //  only the tags failed: the song is there, and that is what a playlist needs
+                    var saved = find_downloaded_video (folder, id);
+                    if (saved != null) {
+                        file = saved;
+                        yield register_downloaded_file ((!) saved);
+                    }
+                }
             } finally {
                 _downloading.remove (id);
             }
+            return file;
+        }
+
+        /** A name for a new playlist file in the music folder that is not used yet. */
+        public File new_playlist_file (string name) {
+            var title = name.strip ().replace ("/", "_");
+            while (title.has_prefix ("."))
+                title = title.substring (1);
+            if (title.length == 0)
+                title = _("Playlist");
+            var folder = File.new_for_uri (music_folder);
+            var file = folder.get_child (title + ".m3u");
+            var n = 2;
+            while (file.query_exists ())
+                file = folder.get_child ("%s (%d).m3u".printf (title, n++));
             return file;
         }
 

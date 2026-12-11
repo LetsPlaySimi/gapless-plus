@@ -53,6 +53,10 @@ namespace G4 {
             return _musics.contains (uri);
         }
 
+        public void foreach_music (Func<Music> func) {
+            _musics.foreach ((uri, music) => func (music));
+        }
+
         public uint foreach_remove (HRFunc<unowned string, Music> func) {
             return _musics.foreach_remove (func);
         }
@@ -369,6 +373,13 @@ namespace G4 {
         public Artist? get_artist (string key) {
             lock (_artists) {
                 return _artists[key];
+            }
+        }
+
+        /** Calls `func` with every song of the library (not in a particular order). */
+        public void foreach_music (Func<Music> func) {
+            lock (_albums) {
+                _albums.foreach ((name, album) => album.foreach_music (func));
             }
         }
 

@@ -36,6 +36,22 @@ Gapless authors.
     ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files (and *Correct Info*
     needs it).
     YouTube changes often, so keep yt-dlp up to date if searching or playing stops working.
+- **Import a playlist from Spotify.** The download button in the playlist sidebar (or *Import Playlist from Spotify…*
+  in the main menu) asks for the link of a public Spotify playlist (or album). No Spotify account is needed:
+  - each song is looked for in your library first, then on YouTube with yt-dlp. For YouTube the title, the artist and
+    the length are compared, videos from "Artist - Topic" channels are preferred, and live, cover or remix videos
+    are avoided unless the song itself is one.
+  - the proposed playlist opens in a window. Every song has a **play** button to listen to the match, a **pencil**
+    to change its title and artist/composer (saved as tags, like *Correct Info*; not for local files, which keep
+    their own tags), and a **search** button to choose another YouTube video (the search text can be changed), a
+    song of your library, or any audio file. A warning sign marks songs that were not found or are a doubtful match.
+    Songs can be unticked, and the playlist name can be changed.
+  - *Create Playlist* downloads the songs that are on YouTube (three at a time) into the `YouTube` folder and saves
+    the playlist as an `.m3u` in your music folder. Songs that fail are left out and listed afterwards.
+  - Spotify only hands out the **first 100 songs** of a playlist to programs that are not logged in, so a longer
+    playlist is cut there (the window says so). Private playlists and the ones Spotify makes for you (Daily Mix…)
+    can't be read; make a copy of such a playlist in your own account and share that link.
+  - needs yt-dlp for the YouTube part (without it only your own files are matched) and ffmpeg for the tags.
 - **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
   - search icon that expands into a search bar (Esc closes it)
   - **+** button to create a playlist (saved as an `.m3u` in your music folder)
@@ -102,7 +118,8 @@ The ID is public, not a secret. Without it, each user pastes their own ID in the
 ## Install and build
 
 Gapless+ is written in Vala and needs few dependencies: Vala, Meson, and the development packages of GTK 4,
-libadwaita and GStreamer. Get the code first:
+libadwaita, GStreamer, libsoup 3 and json-glib (the last two are for the Spotify import; at run time
+`glib-networking` is needed for https, which every GNOME desktop has). Get the code first:
 
     git clone https://github.com/LetsPlaySimi/gapless-plus
     cd gapless-plus
@@ -111,6 +128,7 @@ libadwaita and GStreamer. Get the code first:
 
     sudo apt install valac meson ninja-build libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev \
          libgstreamer-plugins-base1.0-dev gettext desktop-file-utils \
+         libsoup-3.0-dev libjson-glib-dev \
          gvfs-backends gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
     meson setup build --buildtype=release
     ninja -C build

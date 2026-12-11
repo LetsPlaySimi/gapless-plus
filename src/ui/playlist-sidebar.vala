@@ -138,6 +138,12 @@ namespace G4 {
             new_btn.clicked.connect (show_new_playlist_dialog);
             box.append (new_btn);
 
+            var import_btn = new Gtk.Button.from_icon_name ("folder-download-symbolic");
+            import_btn.tooltip_text = _("Import Playlist from Spotify…");
+            import_btn.add_css_class ("flat");
+            import_btn.action_name = ACTION_WIN + ACTION_IMPORT_SPOTIFY;
+            box.append (import_btn);
+
             var hide_btn = new Gtk.Button.from_icon_name ("sidebar-show-symbolic");
             hide_btn.tooltip_text = _("Hide Playlists");
             hide_btn.add_css_class ("flat");

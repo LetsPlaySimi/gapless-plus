@@ -11,6 +11,7 @@ sources = [
   'ui/conflict-window.vala',
   'ui/dialogs.vala',
   'ui/discover-panel.vala',
+  'ui/import-dialog.vala',
   'ui/leaflet.vala',
   'ui/mini-bar.vala',
   'ui/music-list.vala',
@@ -47,6 +48,9 @@ sources = [
   'utils/tag-cache.vala',
   'utils/thumbnailer.vala',
   'utils/youtube.vala',
+  'utils/spotify.vala',
+  'utils/import-match.vala',
+  'utils/playlist-import.vala',
 ]
 
 conf = configuration_data()

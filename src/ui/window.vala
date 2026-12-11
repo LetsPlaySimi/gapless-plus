@@ -44,6 +44,7 @@ namespace G4 {
                 { ACTION_SYNC, start_sync },
                 { ACTION_DISCORD, show_discord_settings },
                 { ACTION_SERVER, show_server_settings },
+                { ACTION_IMPORT_SPOTIFY, import_spotify },
             };
             add_action_entries (action_entries, this);
 
@@ -342,6 +343,10 @@ namespace G4 {
             if (_play_panel.show_queue && _leaflet.folded) {
                 _leaflet.push ();
             }
+        }
+
+        private void import_spotify () {
+            start_spotify_import.begin ((Application) application, (obj, res) => start_spotify_import.end (res));
         }
 
         private void show_server_settings () {
