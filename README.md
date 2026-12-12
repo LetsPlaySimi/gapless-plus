@@ -81,6 +81,13 @@ Gapless authors.
   - click a song to play it; drag songs to reorder them (or `Alt+Up` / `Alt+Down` on the focused song)
   - remove a song with its **×** button or the `Delete` key; **Clear** removes every song after the current one
   - dropping songs from the library adds them at the drop position
+- **Loop button with three states.** The repeat button of the player goes to the next state with every click:
+  - *not looping* (no highlight): after the last song the player goes on with the next playlist or album, as before
+  - *looping the playlist* (highlighted): after the last song of the play queue the first one is played again, and
+    Previous and Next go around the ends of the queue as well
+  - *looping the song* (highlighted, with a 1 on the arrows): the same song is played again and again
+
+  It is not looping after every start of the program.
 - **Server sync over SSH / SFTP / FTP** (main menu: *Server Settings…* and *Sync with Server*):
   - default local folder is `/home/$USER/music`, changeable in Server Settings. If that folder is empty and
     your XDG music folder (usually `~/Music`) is not, the XDG folder is used instead.

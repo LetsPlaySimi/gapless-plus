@@ -174,8 +174,8 @@ namespace G4 {
         }
 
         private void on_index_changed (int index, uint size) {
-            root.action_set_enabled (ACTION_APP + ACTION_PREV, index > 0);
-            root.action_set_enabled (ACTION_APP + ACTION_NEXT, index < (int) size - 1);
+            root.action_set_enabled (ACTION_APP + ACTION_PREV, _app.can_go_previous (index, size));
+            root.action_set_enabled (ACTION_APP + ACTION_NEXT, _app.can_go_next (index, size));
             index_label.label = size > 0 ? @"$(index+1)/$(size)" : "";
         }
 

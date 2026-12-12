@@ -66,15 +66,13 @@ namespace G4 {
             buttons.append (_volume);
             append (buttons);
 
-            _repeat.icon_name = "media-playlist-repeat-symbolic";
             _repeat.valign = Gtk.Align.CENTER;
-            /* Translators: single loop the current music */
-            _repeat.tooltip_text = _("Single Loop");
             _repeat.add_css_class ("flat");
-            _repeat.toggled.connect (() => {
-                _repeat.icon_name = _repeat.active ? "media-playlist-repeat-song-symbolic" : "media-playlist-repeat-symbolic";
-            });
-            app.bind_property ("single-loop", _repeat, "active", BindingFlags.SYNC_CREATE | BindingFlags.BIDIRECTIONAL);
+            //  Every click goes to the next loop mode: not looping, looping the queue, looping the song.
+            //  The button only has the toggled look to show that it is looping.
+            _repeat.clicked.connect (() => app.cycle_loop_mode ());
+            app.notify["loop-mode"].connect (() => update_repeat (app.loop_mode));
+            update_repeat (app.loop_mode);
 
             _prev.valign = Gtk.Align.CENTER;
             _prev.action_name = ACTION_APP + ACTION_PREV;
@@ -134,6 +132,23 @@ namespace G4 {
             var text_width = int.max (_positive.get_width (), _negative.get_width ());
             _peak.width_request = bar_width - (text_width + _positive.margin_start + _negative.margin_end) * 2;
             get_last_child ()?.set_margin_top (bar_spacing);
+        }
+
+        private void update_repeat (LoopMode mode) {
+            //  the same looping arrows for the queue, the arrows with a 1 for the song
+            _repeat.icon_name = mode == LoopMode.ONE ? "media-playlist-repeat-song-symbolic" : "media-playlist-repeat-symbolic";
+            _repeat.active = mode != LoopMode.NONE;
+            switch (mode) {
+                case LoopMode.ALL:
+                    _repeat.tooltip_text = _("Loop Playlist");
+                    break;
+                case LoopMode.ONE:
+                    _repeat.tooltip_text = _("Loop Song");
+                    break;
+                default:
+                    _repeat.tooltip_text = _("Not Looping");
+                    break;
+            }
         }
 
         private void on_duration_changed (Gst.ClockTime duration) {

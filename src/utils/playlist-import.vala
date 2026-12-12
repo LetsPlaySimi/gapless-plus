@@ -68,6 +68,7 @@ namespace G4 {
         }
 
         public void set_youtube (YouTubeVideo value, int value_score) {
+            problem = null;
             kind = ImportSourceKind.YOUTUBE;
             video = value;
             local_file = null;
@@ -79,6 +80,7 @@ namespace G4 {
         }
 
         public void set_local (File file, string name, int value_score) {
+            problem = null;
             kind = ImportSourceKind.LOCAL;
             local_file = file;
             local_name = name;
@@ -321,6 +323,8 @@ namespace G4 {
         public Playlist? playlist = null;
         public int added = 0;
         public bool cancelled = false;
+        /** Songs that could not be downloaded or read: their `problem` says why, they can be tried again. */
+        public GenericArray<ImportEntry> failed = new GenericArray<ImportEntry> ();
         public GenericArray<string> problems = new GenericArray<string> ();
     }
 
@@ -329,7 +333,7 @@ namespace G4 {
         private const int DOWNLOADS_AT_ONCE = 3;
 
         private Application _app;
-        private GenericArray<ImportEntry> _chosen = new GenericArray<ImportEntry> ();
+        private GenericArray<ImportEntry> _pending = new GenericArray<ImportEntry> ();
         private int _next = 0;
         private int _done = 0;
         private int _running = 0;
@@ -341,14 +345,23 @@ namespace G4 {
             _app = app;
         }
 
-        public async ImportResult run_async (string name, GenericArray<ImportEntry> chosen, Cancellable cancellable) {
+        /**
+         * `chosen` are all songs of the playlist in their order. Those that already have a file from an earlier
+         * run are not downloaded again. With `list_uri` that playlist file is written again.
+         */
+        public async ImportResult run_async (string name, GenericArray<ImportEntry> chosen, Cancellable cancellable,
+                                             string? list_uri = null) {
             var result = new ImportResult ();
-            _chosen = chosen;
+            _pending = new GenericArray<ImportEntry> ();
+            foreach (var entry in chosen) {
+                if (entry.result_file == null)
+                    _pending.add (entry);
+            }
             _next = 0;
             _done = 0;
-            progress (0, chosen.length, "");
+            progress (0, _pending.length, "");
 
-            if (chosen.length > 0) {
+            if (_pending.length > 0) {
                 _running = DOWNLOADS_AT_ONCE;
                 for (var i = 0; i < DOWNLOADS_AT_ONCE; i++) {
                     worker.begin (cancellable, (obj, res) => {
@@ -365,12 +378,13 @@ namespace G4 {
             }
 
             var playlist = new Playlist (name);
-            playlist.set_list_uri (_app.new_playlist_file (name).get_uri ());
+            playlist.set_list_uri (list_uri ?? _app.new_playlist_file (name).get_uri ());
             foreach (var entry in chosen) {
                 var label = describe (entry);
                 var file = entry.result_file;
                 if (file == null) {
-                    result.problems.add ("%s: %s".printf (label, entry.problem ?? _("No file")));
+                    entry.problem = entry.problem ?? _("No file");
+                    result.failed.add (entry);
                     continue;
                 }
                 var uri = ((!) file).get_uri ();
@@ -382,19 +396,20 @@ namespace G4 {
                     music = _app.loader.find_cache (uri);
                 }
                 if (music == null) {
-                    result.problems.add ("%s: %s".printf (label, _("The file can't be read")));
+                    entry.result_file = null;
+                    entry.problem = _("The file can't be read");
+                    result.failed.add (entry);
                     continue;
                 }
                 if (!playlist.add_music ((!) music))
                     continue; // the same file twice
                 result.added++;
                 //  a file that was downloaded without its tags is no failure, but worth a note
-                if (entry.problem != null)
+                if (entry.problem != null && _pending.find (entry))
                     result.problems.add ("%s: %s".printf (label, (!) entry.problem));
             }
 
             if (result.added == 0) {
-                result.problems.add (_("No song could be added, the playlist was not created"));
                 return result;
             }
             if (yield _app.add_playlist_to_file_async (playlist, false))
@@ -411,13 +426,13 @@ namespace G4 {
         private async void worker (Cancellable cancellable) {
             while (!cancellable.is_cancelled ()) {
                 var index = _next++;
-                if (index >= _chosen.length)
+                if (index >= _pending.length)
                     break;
-                var entry = _chosen[index];
-                progress (_done, _chosen.length, describe (entry));
+                var entry = _pending[index];
+                progress (_done, _pending.length, describe (entry));
                 yield prepare (entry, cancellable);
                 _done++;
-                progress (_done, _chosen.length, describe (entry));
+                progress (_done, _pending.length, describe (entry));
             }
         }
 

@@ -436,6 +436,13 @@ namespace G4 {
                     _warning.tooltip_text = _source.tooltip_text;
                     break;
             }
+            //  the download of this source failed: say why
+            if (_entry.problem != null && _entry.result_file == null) {
+                _warning.visible = true;
+                _warning.tooltip_text = (!) _entry.problem;
+                _source.label = "%s · %s".printf ((!) _entry.problem, _source.label);
+                _source.tooltip_text = (!) _entry.problem;
+            }
             refresh_play ();
             _updating = false;
         }
@@ -711,6 +718,13 @@ namespace G4 {
 
         private SourceFunc? _callback = null;
 
+        //  after a run with failed downloads, only those songs are shown to be tried again
+        private bool _retrying = false;
+        private GenericArray<ImportEntry> _failed = new GenericArray<ImportEntry> ();
+        private GenericArray<ImportEntry> _chosen = new GenericArray<ImportEntry> ();
+        private GenericArray<string> _notes = new GenericArray<string> ();
+        private string? _playlist_uri = null;
+
         public ImportReviewDialog (Application app, SpotifyList list) {
             _app = app;
             _list = list;
@@ -874,6 +888,20 @@ namespace G4 {
         private void update_summary () {
             if (_closed)
                 return;
+            if (_retrying) {
+                var retry = 0;
+                foreach (var entry in _failed) {
+                    if (entry.include && entry.has_source)
+                        retry++;
+                }
+                _spinner.visible = false;
+                _match_bar.visible = false;
+                _summary.label = ngettext ("%d song failed. Try again, or choose another source.",
+                                           "%d songs failed. Try again, or choose another source for them.",
+                                           _failed.length).printf (_failed.length);
+                _create_btn.sensitive = retry > 0 && _name_entry.text.strip ().length > 0;
+                return;
+            }
             var selected = 0, missing = 0, uncertain = 0;
             foreach (var entry in _entries) {
                 if (entry.include && entry.has_source)
@@ -931,24 +959,32 @@ namespace G4 {
         }
 
         private async void create_playlist () {
+            //  all songs of the playlist in their order: those that are ready, and those to (try to) get
             var chosen = new GenericArray<ImportEntry> ();
-            foreach (var entry in _entries) {
-                if (entry.include && entry.has_source)
+            var waiting = 0;
+            foreach (var entry in _retrying ? _chosen : _entries) {
+                var wanted = entry.include && entry.has_source;
+                if (entry.result_file != null || wanted)
                     chosen.add (entry);
+                if (entry.result_file == null && wanted)
+                    waiting++;
             }
             var name = _name_entry.text.strip ();
-            if (chosen.length == 0 || name.length == 0)
+            if (waiting == 0 || name.length == 0)
                 return;
+            if (!_retrying)
+                _chosen = chosen;
 
             _preview.stop ();
             _match_cancel.cancel ();
             _create_btn.visible = false;
+            _cancel_btn.label = _("Cancel");
             _stack.visible_child_name = "progress";
             var cancel = new Cancellable ();
             _run_cancel = cancel;
             var runner = new ImportRunner (_app);
             runner.progress.connect (on_run_progress);
-            var result = yield runner.run_async (name, chosen, cancel);
+            var result = yield runner.run_async (name, chosen, cancel, _playlist_uri);
             _run_cancel = null;
 
             var window = Window.get_default ();
@@ -958,12 +994,21 @@ namespace G4 {
             }
             if (result.playlist != null) {
                 var playlist = (!) result.playlist;
-                window?.show_toast (ngettext ("Created “%s” with %d song", "Created “%s” with %d songs", result.added)
-                    .printf (playlist.title, result.added), build_library_uri (null, playlist));
+                _playlist_uri = playlist.list_uri;
+                var format = _retrying
+                    ? ngettext ("Saved “%s” with %d song", "Saved “%s” with %d songs", result.added)
+                    : ngettext ("Created “%s” with %d song", "Created “%s” with %d songs", result.added);
+                window?.show_toast (format.printf (playlist.title, result.added), build_library_uri (null, playlist));
             }
             if (_closed)
                 return;
-            if (result.problems.length == 0) {
+            foreach (var problem in result.problems)
+                _notes.add (problem);
+            if (result.failed.length > 0) {
+                show_failed (result.failed);
+                return;
+            }
+            if (_notes.length == 0) {
                 close ();
                 return;
             }
@@ -976,7 +1021,7 @@ namespace G4 {
             _run_current.visible = false;
             var sb = new StringBuilder ();
             sb.append (_("Some songs need a look:"));
-            foreach (var problem in result.problems)
+            foreach (var problem in _notes)
                 sb.append ("\n• ").append (problem);
             _run_problems.label = sb.str;
             _run_problems.visible = true;
@@ -984,6 +1029,26 @@ namespace G4 {
             _run_close.visible = true;
             _run_close.grab_focus ();
             _cancel_btn.visible = false;
+        }
+
+        /** Back to the list, with only the songs that failed. */
+        private void show_failed (GenericArray<ImportEntry> failed) {
+            _retrying = true;
+            _failed = failed;
+            for (var i = 0; _rows.get_row_at_index (i) != null; i++) {
+                var list_row = (!) _rows.get_row_at_index (i);
+                var row = (ImportRow) list_row.child;
+                list_row.visible = failed.find (row.entry);
+                if (list_row.visible)
+                    row.entry.changed (); // shows the error
+            }
+            //  the playlist is saved: its name stays
+            _name_entry.sensitive = _playlist_uri == null;
+            _cancel_btn.label = _playlist_uri != null ? _("Close") : _("Cancel");
+            _create_btn.label = _("Try Again");
+            _create_btn.visible = true;
+            _stack.visible_child_name = "review";
+            update_summary ();
         }
     }
 }

@@ -29,13 +29,13 @@ namespace G4 {
 
         public bool can_go_next {
             get {
-                return _app.current_item < (int) _app.current_list.get_n_items () - 1;
+                return _app.can_go_next (_app.current_item, _app.current_list.get_n_items ());
             }
         }
 
         public bool can_go_previous {
             get {
-                return _app.current_item > 0;
+                return _app.can_go_previous (_app.current_item, _app.current_list.get_n_items ());
             }
         }
 
@@ -133,8 +133,8 @@ namespace G4 {
 
         private void on_index_changed (int index, uint size) {
             var builder = new VariantBuilder (new VariantType ("a{sv}"));
-            builder.add ("{sv}", "CanGoNext", new Variant.boolean (index < (int) size - 1));
-            builder.add ("{sv}", "CanGoPrevious", new Variant.boolean (index > 0));
+            builder.add ("{sv}", "CanGoNext", new Variant.boolean (_app.can_go_next (index, size)));
+            builder.add ("{sv}", "CanGoPrevious", new Variant.boolean (_app.can_go_previous (index, size)));
             builder.add ("{sv}", "CanPlay", new Variant.boolean (_app.current_music != null));
             builder.add ("{sv}", "CanPause", new Variant.boolean (_app.current_music != null));
             send_properties (builder);

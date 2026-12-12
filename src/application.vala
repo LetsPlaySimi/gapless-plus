@@ -1,5 +1,12 @@
 namespace G4 {
 
+    /** What happens when a song ends: the queue goes on (or ends), starts over, or the same song is played again. */
+    public enum LoopMode {
+        NONE,   // not looping
+        ALL,    // the queue starts over with its first song after its last one
+        ONE     // the same song again
+    }
+
     public class Application : Adw.Application {
         private ActionHandles? _actions = null;
         private int _current_index = -1;
@@ -189,7 +196,11 @@ namespace G4 {
                 return _current_index;
             }
             set {
-                if (value >= (int) _current_list.get_n_items ()) {
+                var count = (int) _current_list.get_n_items ();
+                if (_loop_mode == LoopMode.ALL && count > 0) {
+                    //  after the last song comes the first one, and before the first one the last one
+                    value = (value % count + count) % count;
+                } else if (value >= count) {
                     value = Window.get_default ()?.open_next_playable_page () ?? value;
                 }
                 current_music = _current_list.get_item (value) as Music;
@@ -372,7 +383,35 @@ namespace G4 {
             }
         }
 
-        public bool single_loop { get; set; }
+        private LoopMode _loop_mode = LoopMode.NONE;
+
+        public LoopMode loop_mode {
+            get {
+                return _loop_mode;
+            }
+            set {
+                if (_loop_mode != value) {
+                    _loop_mode = value;
+                    //  the song that is played next can be another one now, and so can the buttons for it
+                    update_next_item ();
+                    index_changed (_current_index, _current_list_size);
+                }
+            }
+        }
+
+        /** Go to the next loop mode: not looping, the queue, the song, and from the start again. */
+        public void cycle_loop_mode () {
+            loop_mode = _loop_mode == LoopMode.NONE ? LoopMode.ALL : (_loop_mode == LoopMode.ALL ? LoopMode.ONE : LoopMode.NONE);
+        }
+
+        /** There is a song after the one with this index. Looping the queue has one after the last song too. */
+        public bool can_go_next (int index, uint size) {
+            return index < (int) size - 1 || (_loop_mode == LoopMode.ALL && size > 0);
+        }
+
+        public bool can_go_previous (int index, uint size) {
+            return index > 0 || (_loop_mode == LoopMode.ALL && size > 0);
+        }
 
         /**
          * Whether the play button of a playlist starts it in random order.
@@ -969,7 +1008,8 @@ namespace G4 {
         }
 
         private void on_player_end () {
-            if (_single_loop) {
+            //  a queue of one song that is looped plays that song again, there is no other one to go to
+            if (_loop_mode == LoopMode.ONE || (_loop_mode == LoopMode.ALL && _current_list_size <= 1)) {
                 _player.seek (0);
                 _player.play ();
             } else {
@@ -987,7 +1027,7 @@ namespace G4 {
         private string? on_player_next_uri_request () {
             //  This is NOT called in main UI thread
             lock (_next_uri) {
-                if (!_single_loop)
+                if (_loop_mode != LoopMode.ONE)
                     _current_uri = _next_uri.str;
                 //  next_uri_start will be received soon later
                 //  (a YouTube song can not be opened before its stream is looked up, so no gapless playing into it)
@@ -1236,7 +1276,11 @@ namespace G4 {
         }
 
         private void update_next_item () {
-            var next_music = (Music?) _current_list.get_item (_current_index + 1);
+            var next_index = _current_index + 1;
+            //  when the queue is looped, the song after the last one is the first one
+            if (_loop_mode == LoopMode.ALL && next_index >= (int) _current_list.get_n_items ())
+                next_index = 0;
+            var next_music = (Music?) _current_list.get_item (next_index);
             lock (_next_uri) {
                 var next_uri = next_music?.uri ?? "";
                 _next_uri.assign (is_youtube_uri (next_uri) ? "" : next_uri);
