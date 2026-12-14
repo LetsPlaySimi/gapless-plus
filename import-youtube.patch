@@ -1,0 +1,953 @@
+diff --git a/README.md b/README.md
+index 2a2573d..bbf97e5 100644
+--- a/README.md
++++ b/README.md
+@@ -36,22 +36,27 @@ Gapless authors.
+     ffmpeg is optional: with it the title and uploader are saved as tags in downloaded files (and *Correct Info*
+     needs it).
+     YouTube changes often, so keep yt-dlp up to date if searching or playing stops working.
+-- **Import a playlist from Spotify.** The download button in the playlist sidebar (or *Import Playlist from Spotify…*
+-  in the main menu) asks for the link of a public Spotify playlist (or album). No Spotify account is needed:
+-  - each song is looked for in your library first, then on YouTube with yt-dlp. For YouTube the title, the artist and
+-    the length are compared, videos from "Artist - Topic" channels are preferred, and live, cover or remix videos
+-    are avoided unless the song itself is one.
+-  - the proposed playlist opens in a window. Every song has a **play** button to listen to the match, a **pencil**
+-    to change its title and artist/composer (saved as tags, like *Correct Info*; not for local files, which keep
+-    their own tags), and a **search** button to choose another YouTube video (the search text can be changed), a
+-    song of your library, or any audio file. A warning sign marks songs that were not found or are a doubtful match.
+-    Songs can be unticked, and the playlist name can be changed.
++- **Import a playlist from Spotify or YouTube.** The download button in the playlist sidebar (or *Import Playlist* in
++  the main menu) first asks where to import from, then for the link of the playlist. A pasted link of another
++  supported service is recognised too.
++  - **YouTube** (also YouTube Music): the videos of a public or unlisted playlist become the songs, up to 200.
++    Their title and artist are guessed from the video title and the channel ("Artist - Title (Official Video)" on
++    any channel, or a song on an "Artist - Topic" channel). Private playlists, and "Liked videos" or "Watch later",
++    can't be read.
++  - **Spotify** (playlists and albums, no Spotify account needed): each song is looked for in your library first,
++    then on YouTube. The title, the artist and the length are compared, videos from "Artist - Topic" channels are
++    preferred, and live, cover or remix videos are avoided unless the song itself is one. Spotify only hands out the
++    **first 100 songs** of a playlist to programs that are not logged in, so a longer playlist is cut there (the
++    window says so). Private playlists and the ones Spotify makes for you (Daily Mix…) can't be read; make a copy of
++    such a playlist in your own account and share that link.
++  - The proposed playlist opens in a window. Every song has a **play** button to listen to it, a **pencil** to change
++    its title and artist/composer (saved as tags, like *Correct Info*; not for local files, which keep their own
++    tags), and a **search** button to choose another YouTube video (the search text can be changed), a song of your
++    library, or any audio file. A warning sign marks songs that were not found or are a doubtful match. Songs can be
++    unticked, and the playlist name can be changed.
+   - *Create Playlist* downloads the songs that are on YouTube (three at a time) into the `YouTube` folder and saves
+     the playlist as an `.m3u` in your music folder. Songs that fail are left out and listed afterwards.
+-  - Spotify only hands out the **first 100 songs** of a playlist to programs that are not logged in, so a longer
+-    playlist is cut there (the window says so). Private playlists and the ones Spotify makes for you (Daily Mix…)
+-    can't be read; make a copy of such a playlist in your own account and share that link.
+-  - needs yt-dlp for the YouTube part (without it only your own files are matched) and ffmpeg for the tags.
++  - Needs yt-dlp (for Spotify, only your own files can be matched without it) and ffmpeg for the tags.
+ - **Playlist sidebar on the left.** Playlists moved out of the tab bar into their own bar:
+   - search icon that expands into a search bar (Esc closes it)
+   - **+** button to create a playlist (saved as an `.m3u` in your music folder)
+diff --git a/po/POTFILES.in b/po/POTFILES.in
+index e9a2290..e1918c5 100644
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -18,6 +18,7 @@ src/utils/playlist-share.vala
+ src/ui/preferences.vala
+ src/ui/discover-panel.vala
+ src/ui/import-dialog.vala
++src/utils/import-source.vala
+ src/utils/spotify.vala
+ src/utils/import-match.vala
+ src/utils/playlist-import.vala
+diff --git a/src/action-handles.vala b/src/action-handles.vala
+index 425fbc6..6ada90e 100644
+--- a/src/action-handles.vala
++++ b/src/action-handles.vala
+@@ -35,6 +35,7 @@ namespace G4 {
+     public const string ACTION_DISCORD = "discord-settings";
+     public const string ACTION_SERVER = "server-settings";
+     public const string ACTION_IMPORT_SPOTIFY = "import-spotify";
++    public const string ACTION_IMPORT_YOUTUBE = "import-youtube";
+ 
+     struct ActionShortKey {
+         public unowned string name;
+diff --git a/src/gtk/store-panel.ui b/src/gtk/store-panel.ui
+index f19cda5..0e4a8ac 100644
+--- a/src/gtk/store-panel.ui
++++ b/src/gtk/store-panel.ui
+@@ -107,10 +107,17 @@
+       </item>
+     </section>
+     <section>
+-      <item>
+-        <attribute name="label" translatable="yes">_Import Playlist from Spotify…</attribute>
+-        <attribute name="action">win.import-spotify</attribute>
+-      </item>
++      <submenu>
++        <attribute name="label" translatable="yes">_Import Playlist</attribute>
++        <item>
++          <attribute name="label" translatable="yes">From _Spotify…</attribute>
++          <attribute name="action">win.import-spotify</attribute>
++        </item>
++        <item>
++          <attribute name="label" translatable="yes">From _YouTube…</attribute>
++          <attribute name="action">win.import-youtube</attribute>
++        </item>
++      </submenu>
+     </section>
+     <section>
+       <item>
+diff --git a/src/meson.build b/src/meson.build
+index 691a119..88b1dd7 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -48,6 +48,7 @@ sources = [
+   'utils/tag-cache.vala',
+   'utils/thumbnailer.vala',
+   'utils/youtube.vala',
++  'utils/import-source.vala',
+   'utils/spotify.vala',
+   'utils/import-match.vala',
+   'utils/playlist-import.vala',
+diff --git a/src/ui/import-dialog.vala b/src/ui/import-dialog.vala
+index dd29c03..e48058b 100644
+--- a/src/ui/import-dialog.vala
++++ b/src/ui/import-dialog.vala
+@@ -1,8 +1,8 @@
+ namespace G4 {
+ 
+     /**
+-     * The windows of "Import from Spotify":
+-     *  1. SpotifyLinkDialog: the link is typed or pasted, the song list is read from Spotify
++     * The windows of "Import Playlist" (Spotify, YouTube):
++     *  1. ImportLinkDialog: the link is typed or pasted, the song list is read from the service
+      *  2. ImportReviewDialog: the proposed playlist. Every song can be listened to, its title and artist
+      *     changed, and its source switched (another video or a file). Then the playlist is created.
+      *  3. ImportSourceDialog: the choice of another source for one song
+@@ -10,13 +10,13 @@ namespace G4 {
+ 
+     private bool _import_open = false;
+ 
+-    /** Starts the import: ask for the link, then show the proposed playlist. */
+-    public async void start_spotify_import (Application app) {
++    /** Starts the import from a service: ask for the link, then show the proposed playlist. */
++    public async void start_import (Application app, ImportSource source) {
+         if (_import_open)
+             return;
+         _import_open = true;
+         var parent = (Gtk.Window?) Window.get_default ();
+-        var link_dialog = new SpotifyLinkDialog ();
++        var link_dialog = new ImportLinkDialog (source);
+         var list = yield link_dialog.ask (parent);
+         if (list != null) {
+             var review = new ImportReviewDialog (app, (!) list);
+@@ -132,23 +132,26 @@ namespace G4 {
+     }
+ 
+     /**
+-     * Asks for the link of a Spotify playlist. Stays open while the song list is read from Spotify,
+-     * so that a mistake can be corrected right away.
++     * Asks for the link of a playlist. Stays open while the song list is read from the service,
++     * so that a mistake can be corrected right away. `source` is what the user chose in the menu: it
++     * decides the texts, but a link of another service that can be imported is taken as well.
+      */
+-    public class SpotifyLinkDialog : ImportDialogBase {
++    public class ImportLinkDialog : ImportDialogBase {
++        private ImportSource _source;
+         private Gtk.Entry _entry = new Gtk.Entry ();
+         private Gtk.Button _import_btn = new Gtk.Button.with_label (_("Import"));
+         private Gtk.Spinner _spinner = new Gtk.Spinner ();
+         private Gtk.Label _status = new Gtk.Label ("");
+         private Cancellable? _cancel = null;
+         private SourceFunc? _callback = null;
+-        private SpotifyList? _result = null;
++        private ImportList? _result = null;
+ 
+-        public SpotifyLinkDialog () {
++        public ImportLinkDialog (ImportSource source) {
++            _source = source;
+             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+             this.child = content;
+ 
+-            var header = create_header (_("Import from Spotify"));
++            var header = create_header (_("Import from %s").printf (source.title ()));
+             var cancel_btn = new Gtk.Button.with_label (_("Cancel"));
+             cancel_btn.clicked.connect (() => close ());
+             header.pack_start (cancel_btn);
+@@ -162,12 +165,15 @@ namespace G4 {
+             body.margin_top = 12;
+             body.margin_bottom = 18;
+ 
+-            var intro = new Gtk.Label (_("Paste the link of a public Spotify playlist. For each song, a match is looked for in your library and on YouTube, and you can check the result before anything is downloaded."));
++            var intro = new Gtk.Label (source == ImportSource.YOUTUBE
++                ? _("Paste the link of a public or unlisted YouTube (or YouTube Music) playlist. Its videos become the songs. You can listen to each one, correct its title and artist, or choose another version, before anything is downloaded.")
++                : _("Paste the link of a public Spotify playlist. For each song, a match is looked for in your library and on YouTube, and you can check the result before anything is downloaded."));
+             intro.wrap = true;
+             intro.xalign = 0;
+             body.append (intro);
+ 
+-            _entry.placeholder_text = "https://open.spotify.com/playlist/…";
++            _entry.placeholder_text = source == ImportSource.YOUTUBE
++                ? "https://www.youtube.com/playlist?list=…" : "https://open.spotify.com/playlist/…";
+             _entry.activates_default = false;
+             _entry.activate.connect (on_import);
+             _entry.changed.connect (() => _status.label = "");
+@@ -182,7 +188,9 @@ namespace G4 {
+             body.append (status_box);
+ 
+             if (!youtube_available ()) {
+-                var warning = new Gtk.Label (_("yt-dlp is not installed. Without it, songs can only be matched with files that you already have."));
++                var warning = new Gtk.Label (source == ImportSource.YOUTUBE
++                    ? _("yt-dlp is not installed. It is needed to read a YouTube playlist.")
++                    : _("yt-dlp is not installed. Without it, songs can only be matched with files that you already have."));
+                 warning.wrap = true;
+                 warning.xalign = 0;
+                 warning.add_css_class ("warning");
+@@ -193,7 +201,7 @@ namespace G4 {
+             closed.connect (on_closed);
+         }
+ 
+-        public async SpotifyList? ask (Gtk.Window? parent) {
++        public async ImportList? ask (Gtk.Window? parent) {
+             _callback = ask.callback;
+             show_sized (parent, 520, -1);
+             _entry.grab_focus ();
+@@ -202,7 +210,7 @@ namespace G4 {
+             return _result;
+         }
+ 
+-        /** A Spotify link that was just copied is filled in. */
++        /** A link of a playlist that was just copied is filled in. */
+         private void fill_from_clipboard () {
+             var clipboard = Gdk.Display.get_default ()?.get_clipboard ();
+             if (clipboard == null)
+@@ -211,8 +219,7 @@ namespace G4 {
+             board.read_text_async.begin (null, (obj, res) => {
+                 try {
+                     var text = board.read_text_async.end (res);
+-                    string kind, id;
+-                    if (text != null && _entry.text.length == 0 && parse_spotify_link ((!) text, out kind, out id))
++                    if (text != null && _entry.text.length == 0 && detect_import_source ((!) text) != null)
+                         _entry.text = ((!) text).strip ();
+                 } catch (Error e) {
+                 }
+@@ -236,23 +243,21 @@ namespace G4 {
+                 return;
+             _status.remove_css_class ("error");
+             var text = _entry.text.strip ();
+-            string kind, id;
+-            if (!parse_spotify_link (text, out kind, out id)) {
+-                show_error (text.length > 0 && is_other_spotify_link (text)
+-                    ? _("Only the links of playlists (and albums) can be imported, not of a single song or an artist.")
+-                    : _("This is not the link of a Spotify playlist. It looks like https://open.spotify.com/playlist/…"));
++            var found = detect_import_source (text);
++            if (found == null) {
++                show_error (describe_bad_link (text, _source));
+                 return;
+             }
+-            fetch.begin (kind, id, (obj, res) => fetch.end (res));
++            fetch.begin (text, (!) found, (obj, res) => fetch.end (res));
+         }
+ 
+-        private async void fetch (string kind, string id) {
++        private async void fetch (string link, ImportSource found) {
+             var cancel = new Cancellable ();
+             _cancel = cancel;
+             set_busy (true);
+-            _status.label = _("Reading the playlist from Spotify…");
++            _status.label = _("Reading the playlist from %s…").printf (found.title ());
+             try {
+-                _result = yield fetch_spotify_list_async (kind, id, cancel);
++                _result = yield fetch_import_list_async (link, cancel);
+             } catch (Error e) {
+                 if (!cancel.is_cancelled ()) {
+                     _cancel = null;
+@@ -613,7 +618,7 @@ namespace G4 {
+                 return;
+             _stack.visible_child_name = "loading";
+ 
+-            //  the library: with what Spotify says as long as the search text was not changed
++            //  the library: with what the service says as long as the search text was not changed
+             var automatic = query == _entry.search_query;
+             var local = _index.find (automatic ? _entry.title : query, automatic ? _entry.artist : "", 25, 8);
+             foreach (var match in local) {
+@@ -666,7 +671,7 @@ namespace G4 {
+             var row = new SourceRow (_preview, PreviewPlayer.video_key (video), video.title, subtitle, current,
+                                      () => _preview.toggle_video (video));
+             row.use_clicked.connect (() => {
+-                var score = score_video (_entry.title, _entry.artist, _entry.spotify_seconds,
++                var score = score_video (_entry.title, _entry.artist, _entry.original_seconds,
+                                          video.title, video.uploader, video.duration);
+                 _entry.set_youtube (video, score);
+                 _changed = true;
+@@ -691,7 +696,7 @@ namespace G4 {
+      */
+     public class ImportReviewDialog : ImportDialogBase {
+         private Application _app;
+-        private SpotifyList _list;
++        private ImportList _list;
+         private GenericArray<ImportEntry> _entries = new GenericArray<ImportEntry> ();
+         private PreviewPlayer _preview;
+         private LocalIndex? _index = null;
+@@ -725,7 +730,7 @@ namespace G4 {
+         private GenericArray<string> _notes = new GenericArray<string> ();
+         private string? _playlist_uri = null;
+ 
+-        public ImportReviewDialog (Application app, SpotifyList list) {
++        public ImportReviewDialog (Application app, ImportList list) {
+             _app = app;
+             _list = list;
+             _preview = new PreviewPlayer (app);
+@@ -737,7 +742,7 @@ namespace G4 {
+             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
+             this.child = content;
+ 
+-            var header = create_header (_("Import from Spotify"));
++            var header = create_header (_("Import from %s").printf (list.source.title ()));
+             _cancel_btn.clicked.connect (() => close ());
+             header.pack_start (_cancel_btn);
+             _create_btn.add_css_class ("suggested-action");
+@@ -766,16 +771,13 @@ namespace G4 {
+             name_label.add_css_class ("dim-label");
+             name_box.append (name_label);
+             _name_entry.hexpand = true;
+-            _name_entry.text = _list.name.length > 0 ? _list.name : _("Spotify Playlist");
++            _name_entry.text = _list.name.length > 0 ? _list.name : _list.source.default_name ();
+             _name_entry.changed.connect (update_summary);
+             name_box.append (_name_entry);
+             page.append (name_box);
+ 
+             if (_list.maybe_truncated) {
+-                var note = new Gtk.Label (ngettext (
+-                    "Spotify only gives out the first %d song of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
+-                    "Spotify only gives out the first %d songs of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
+-                    SPOTIFY_EMBED_LIMIT).printf (SPOTIFY_EMBED_LIMIT));
++                var note = new Gtk.Label (_list.truncation_note);
+                 note.wrap = true;
+                 note.xalign = 0;
+                 note.margin_start = note.margin_end = 14;
+diff --git a/src/ui/playlist-sidebar.vala b/src/ui/playlist-sidebar.vala
+index 6ed88c8..71f261d 100644
+--- a/src/ui/playlist-sidebar.vala
++++ b/src/ui/playlist-sidebar.vala
+@@ -138,10 +138,15 @@ namespace G4 {
+             new_btn.clicked.connect (show_new_playlist_dialog);
+             box.append (new_btn);
+ 
+-            var import_btn = new Gtk.Button.from_icon_name ("folder-download-symbolic");
+-            import_btn.tooltip_text = _("Import Playlist from Spotify…");
++            //  the same button as before, now with a menu: where to import from
++            var import_menu = new Menu ();
++            import_menu.append (_("From Spotify…"), ACTION_WIN + ACTION_IMPORT_SPOTIFY);
++            import_menu.append (_("From YouTube…"), ACTION_WIN + ACTION_IMPORT_YOUTUBE);
++            var import_btn = new Gtk.MenuButton ();
++            import_btn.icon_name = "folder-download-symbolic";
++            import_btn.tooltip_text = _("Import Playlist");
+             import_btn.add_css_class ("flat");
+-            import_btn.action_name = ACTION_WIN + ACTION_IMPORT_SPOTIFY;
++            import_btn.menu_model = import_menu;
+             box.append (import_btn);
+ 
+             var hide_btn = new Gtk.Button.from_icon_name ("sidebar-show-symbolic");
+diff --git a/src/ui/window.vala b/src/ui/window.vala
+index a2a6fbc..4b232bf 100644
+--- a/src/ui/window.vala
++++ b/src/ui/window.vala
+@@ -45,6 +45,7 @@ namespace G4 {
+                 { ACTION_DISCORD, show_discord_settings },
+                 { ACTION_SERVER, show_server_settings },
+                 { ACTION_IMPORT_SPOTIFY, import_spotify },
++                { ACTION_IMPORT_YOUTUBE, import_youtube },
+             };
+             add_action_entries (action_entries, this);
+ 
+@@ -346,7 +347,11 @@ namespace G4 {
+         }
+ 
+         private void import_spotify () {
+-            start_spotify_import.begin ((Application) application, (obj, res) => start_spotify_import.end (res));
++            start_import.begin ((Application) application, ImportSource.SPOTIFY, (obj, res) => start_import.end (res));
++        }
++
++        private void import_youtube () {
++            start_import.begin ((Application) application, ImportSource.YOUTUBE, (obj, res) => start_import.end (res));
+         }
+ 
+         private void show_server_settings () {
+diff --git a/src/utils/import-match.vala b/src/utils/import-match.vala
+index 20ad61d..01fe417 100644
+--- a/src/utils/import-match.vala
++++ b/src/utils/import-match.vala
+@@ -118,6 +118,105 @@ namespace G4 {
+         return string.joinv ("", words.data);
+     }
+ 
++    /** Words in brackets that only advertise the video: "(Official Video)", "[Lyrics]", "(HD)". */
++    private const string[] ADVERT_WORDS = {
++        "official", "video", "audio", "lyrics", "lyric", "visualizer", "visualiser", "hd", "hq", "4k", "mv",
++        "music", "videoclip", "clip", "explicit", "version"
++    };
++
++    /** Words that can stand next to the advert words: "(Official Video Remastered 2011)". */
++    private const string[] FILLER_WORDS = {
++        "remastered", "remaster", "full", "new", "the", "with", "and", "of", "a", "on", "youtube", "in"
++    };
++
++    /** A bracket group that has nothing but this kind of words (and maybe a year), and at least one advert word. */
++    private bool is_advert_group (string inner) {
++        var words = text_words (inner);
++        var advert = false;
++        for (var i = 0; i < words.length; i++) {
++            var word = words[i];
++            if (word_in (word, ADVERT_WORDS))
++                advert = true;
++            else if (!word_in (word, FILLER_WORDS) && !(word.length == 4 && int.parse (word) > 0))
++                return false;
++        }
++        return advert;
++    }
++
++    private bool word_in (string word, string[] list) {
++        foreach (var item in list) {
++            if (item == word)
++                return true;
++        }
++        return false;
++    }
++
++    /** The text without the groups in (...) and [...] that only advertise: "Halo (Official Video)" is "Halo". */
++    private string remove_adverts (string text) {
++        var sb = new StringBuilder ();
++        var i = 0;
++        unichar c;
++        while (text.get_next_char (ref i, out c)) {
++            if (c == '(' || c == '[') {
++                var close = c == '(' ? ')' : ']';
++                var end = text.index_of_char (close, i);
++                if (end > 0 && is_advert_group (text.substring (i, end - i))) {
++                    i = end + 1;
++                    continue;
++                }
++            }
++            sb.append_unichar (c);
++        }
++        //  "Song | Official Video" and "Song // Lyrics"
++        var result = sb.str.strip ();
++        foreach (var separator in new string[] { " | ", " // " }) {
++            var pos = result.index_of (separator);
++            if (pos > 0 && is_advert_group (result.substring (pos + separator.length)))
++                result = result.substring (0, pos).strip ();
++        }
++        return result;
++    }
++
++    /**
++     * Guesses the title and the artist of a song from the title and the channel of its video:
++     *   "The Weeknd - Blinding Lights (Official Audio)" on any channel -> Blinding Lights, The Weeknd
++     *   "Blinding Lights" on "The Weeknd - Topic"                      -> Blinding Lights, The Weeknd
++     *   "Hey Jude" on "The Beatles"                                    -> Hey Jude, The Beatles
++     * It is only a guess. The user can correct it in the review window.
++     */
++    public void guess_song_info (string video_title, string uploader, out string title, out string artist) {
++        var channel = uploader.strip ();
++        var from_topic = channel.has_suffix (" - Topic");
++        if (from_topic)
++            channel = channel.substring (0, channel.length - " - Topic".length).strip ();
++        else if (channel.length > 4 && channel.has_suffix ("VEVO"))
++            channel = channel.substring (0, channel.length - 4).strip ();
++
++        var text = remove_adverts (video_title);
++        title = text;
++        artist = channel;
++
++        if (!from_topic) {
++            //  "Artist - Title". Not if the part after the dash only names an edition ("Song - 2011 Remaster").
++            foreach (var dash in new string[] { " - ", " – ", " — " }) {
++                var pos = text.index_of (dash);
++                if (pos <= 0)
++                    continue;
++                var left = text.substring (0, pos).strip ();
++                var right = text.substring (pos + dash.length).strip ();
++                var right_words = text_words (right);
++                if (left.length == 0 || right.length == 0 || contains_any_word (right_words, EDITION_WORDS)
++                    || has_year (right_words))
++                    break;
++                artist = left;
++                title = right;
++                break;
++            }
++        }
++        if (title.length == 0)
++            title = video_title.strip ();
++    }
++
+     /** How much of `wanted` is in `have`: 0.0 to 1.0. */
+     private double word_share (GenericArray<string> wanted, GenericArray<string> have) {
+         if (wanted.length == 0)
+diff --git a/src/utils/import-source.vala b/src/utils/import-source.vala
+new file mode 100644
+index 0000000..4c5ab4f
+--- /dev/null
++++ b/src/utils/import-source.vala
+@@ -0,0 +1,213 @@
++namespace G4 {
++
++    /**
++     * What "Import Playlist" works with, whatever the playlist comes from:
++     *  - ImportList: the name and the songs of a playlist that was read from a service
++     *  - ImportTrack: one song of it
++     * The review window and the creation of the playlist only know these, so a new service needs
++     * nothing more than a way to recognise its links and to read the songs.
++     */
++
++    public errordomain ImportError {
++        BAD_LINK,
++        NOT_FOUND,
++        FAILED
++    }
++
++    public enum ImportSource {
++        SPOTIFY,
++        YOUTUBE;
++
++        public string title () {
++            switch (this) {
++                case SPOTIFY:
++                    return "Spotify";
++                default:
++                    return "YouTube";
++            }
++        }
++
++        public string default_name () {
++            switch (this) {
++                case SPOTIFY:
++                    return _("Spotify Playlist");
++                default:
++                    return _("YouTube Playlist");
++            }
++        }
++    }
++
++    /** One song of a playlist that is read from a service. */
++    public class ImportTrack : Object {
++        public string title = "";
++        public string artist = "";   // all artists as the service shows them: "A, B"
++        public int duration = 0;     // in seconds, 0 if not known
++        /** The song is a YouTube video already: it needs no search. */
++        public YouTubeVideo? video = null;
++    }
++
++    /** A playlist (or an album) that was read from a service. */
++    public class ImportList : Object {
++        public ImportSource source = ImportSource.SPOTIFY;
++        public string id = "";
++        public string kind = "playlist";
++        public string name = "";
++        public GenericArray<ImportTrack> tracks = new GenericArray<ImportTrack> ();
++        /** The service gives out this many songs at most (0: no limit that is known). */
++        public int limit = 0;
++
++        /** The service stopped at its limit, so the real list may be longer. */
++        public bool maybe_truncated {
++            get {
++                return limit > 0 && tracks.length >= limit;
++            }
++        }
++
++        public string truncation_note {
++            owned get {
++                if (source == ImportSource.SPOTIFY) {
++                    return ngettext (
++                        "Spotify only gives out the first %d song of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
++                        "Spotify only gives out the first %d songs of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
++                        limit).printf (limit);
++                }
++                return ngettext (
++                    "Only the first %d video of the playlist is read. If the playlist is longer, the rest is not in this list.",
++                    "Only the first %d videos of the playlist are read. If the playlist is longer, the rest is not in this list.",
++                    limit).printf (limit);
++            }
++        }
++    }
++
++    private const string[] YOUTUBE_HOSTS = {
++        "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"
++    };
++
++    private bool is_playlist_id (string id) {
++        //  "PL…", "OLAK5uy_…" (albums of YouTube Music), "UU…" (all uploads of a channel), "RD…" (mixes)
++        if (id.length < 13 || id.length > 64)
++            return false;
++        for (var i = 0; i < id.length; i++) {
++            var c = id[i];
++            if (!(c.isalnum () || c == '-' || c == '_'))
++                return false;
++        }
++        return true;
++    }
++
++    private string? youtube_host_of (string text) {
++        var link = text.strip ();
++        if (link.has_prefix ("www.youtube.com/") || link.has_prefix ("youtube.com/") || link.has_prefix ("music.youtube.com/")
++            || link.has_prefix ("youtu.be/"))
++            link = "https://" + link;
++        if (!link.has_prefix ("https://") && !link.has_prefix ("http://"))
++            return null;
++        try {
++            var host = Uri.parse (link, UriFlags.NONE).get_host ();
++            if (host != null) {
++                foreach (var known in YOUTUBE_HOSTS) {
++                    if ((!) host == known)
++                        return known;
++                }
++            }
++        } catch (Error e) {
++        }
++        return null;
++    }
++
++    /** True for any link of YouTube, also one that has no playlist in it (a single video, a channel). */
++    public bool is_youtube_link (string text) {
++        return youtube_host_of (text) != null;
++    }
++
++    /**
++     * Finds the id of the playlist in a link of YouTube or YouTube Music. All of these work:
++     *   https://www.youtube.com/playlist?list=PLxxxxxxxxxxxxxxxx
++     *   https://www.youtube.com/watch?v=abcdefghijk&list=PLxxxxxxxxxxxxxxxx
++     *   https://music.youtube.com/playlist?list=OLAK5uy_xxxxxxxx
++     *   https://youtu.be/abcdefghijk?list=PLxxxxxxxxxxxxxxxx
++     * Short ids like "LL" (liked videos) and "WL" (watch later) are private, so they do not count.
++     */
++    public bool parse_youtube_playlist_link (string text, out string id) {
++        id = "";
++        if (youtube_host_of (text) == null)
++            return false;
++        var link = text.strip ();
++        if (!link.has_prefix ("http"))
++            link = "https://" + link;
++        try {
++            var query = Uri.parse (link, UriFlags.NONE).get_query ();
++            if (query == null)
++                return false;
++            var params = Uri.parse_params ((!) query, -1, "&", UriParamsFlags.NONE);
++            string? list = params.lookup ("list");
++            if (list != null && is_playlist_id ((!) list)) {
++                id = (!) list;
++                return true;
++            }
++        } catch (Error e) {
++        }
++        return false;
++    }
++
++    /** Which service a link belongs to, or null if it is a link of none that can be imported. */
++    public ImportSource? detect_import_source (string text) {
++        string kind, id;
++        if (parse_spotify_link (text, out kind, out id))
++            return ImportSource.SPOTIFY;
++        if (parse_youtube_playlist_link (text, out id))
++            return ImportSource.YOUTUBE;
++        return null;
++    }
++
++    /** A message for a link that can't be imported: says what is wrong with it. */
++    public string describe_bad_link (string text, ImportSource wanted) {
++        if (text.strip ().length == 0)
++            return _("Paste the link of a playlist first.");
++        if (is_youtube_link (text))
++            return _("This YouTube link has no playlist in it. Open the playlist itself, and copy its link.");
++        if (is_other_spotify_link (text))
++            return _("Only the links of playlists (and albums) can be imported, not of a single song or an artist.");
++        if (wanted == ImportSource.YOUTUBE)
++            return _("This is not the link of a YouTube playlist. It looks like https://www.youtube.com/playlist?list=…");
++        return _("This is not the link of a Spotify playlist. It looks like https://open.spotify.com/playlist/…");
++    }
++
++    /** Reads the playlist of a link, from whatever service it is. */
++    public async ImportList fetch_import_list_async (string link, Cancellable? cancellable = null) throws Error {
++        string kind, id;
++        if (parse_spotify_link (link, out kind, out id))
++            return yield fetch_spotify_list_async (kind, id, cancellable);
++        if (parse_youtube_playlist_link (link, out id))
++            return yield fetch_youtube_import_list_async (id, cancellable);
++        throw new ImportError.BAD_LINK (describe_bad_link (link, ImportSource.SPOTIFY));
++    }
++
++    /** A playlist of YouTube: the videos are the songs already, the title and artist are guessed from them. */
++    private async ImportList fetch_youtube_import_list_async (string playlist_id, Cancellable? cancellable) throws Error {
++        YouTubePlaylist playlist;
++        try {
++            playlist = yield youtube_playlist_async (playlist_id, cancellable, YOUTUBE_PLAYLIST_LIMIT);
++        } catch (YouTubeError e) {
++            if (e is YouTubeError.NOT_INSTALLED)
++                throw new ImportError.FAILED (_("yt-dlp is not installed. It is needed to read a YouTube playlist."));
++            throw new ImportError.NOT_FOUND (_("The playlist can't be read (it may be private): %s").printf (e.message));
++        }
++
++        var list = new ImportList ();
++        list.source = ImportSource.YOUTUBE;
++        list.id = playlist_id;
++        list.name = playlist.name;
++        list.limit = YOUTUBE_PLAYLIST_LIMIT;
++        foreach (var video in playlist.videos) {
++            var track = new ImportTrack ();
++            guess_song_info (video.title, video.uploader, out track.title, out track.artist);
++            track.duration = video.duration;
++            track.video = video;
++            list.tracks.add (track);
++        }
++        if (list.tracks.length == 0)
++            throw new ImportError.NOT_FOUND (_("There are no videos in this playlist"));
++        return list;
++    }
++}
+diff --git a/src/utils/playlist-import.vala b/src/utils/playlist-import.vala
+index d155364..3cb9d28 100644
+--- a/src/utils/playlist-import.vala
++++ b/src/utils/playlist-import.vala
+@@ -18,11 +18,11 @@ namespace G4 {
+ 
+     /** One song of the Spotify playlist, and where its audio comes from. */
+     public class ImportEntry : Object {
+-        public string spotify_title = "";
+-        public string spotify_artist = "";
+-        public int spotify_seconds = 0;
++        public string original_title = "";
++        public string original_artist = "";
++        public int original_seconds = 0;
+ 
+-        /** Title and artist as they are saved: what Spotify says, unless the user changed it. */
++        /** Title and artist as they are saved: what the service says, unless the user changed it. */
+         public string title = "";
+         public string artist = "";
+ 
+@@ -41,10 +41,13 @@ namespace G4 {
+ 
+         public signal void changed ();
+ 
+-        public ImportEntry (SpotifyTrack track) {
+-            spotify_title = title = track.title;
+-            spotify_artist = artist = track.artist;
+-            spotify_seconds = track.duration;
++        public ImportEntry (ImportTrack track) {
++            original_title = title = track.title;
++            original_artist = artist = track.artist;
++            original_seconds = track.duration;
++            //  a song that is a video already needs no search
++            if (track.video != null)
++                set_youtube ((!) track.video, 100);
+         }
+ 
+         /** What to search for: the first artist and the title. */
+@@ -105,7 +108,7 @@ namespace G4 {
+         }
+ 
+         public void set_title_and_artist (string new_title, string new_artist) {
+-            title = new_title.length > 0 ? new_title : spotify_title;
++            title = new_title.length > 0 ? new_title : original_title;
+             artist = new_artist;
+             changed ();
+         }
+@@ -231,6 +234,11 @@ namespace G4 {
+ 
+             //  the library first: that is quick and needs no download
+             foreach (var entry in entries) {
++                if (entry.kind != ImportSourceKind.SEARCHING) {
++                    //  matched before (a video of a YouTube playlist)
++                    _done++;
++                    continue;
++                }
+                 var local = _index.find (entry.title, entry.artist, MATCH_LOCAL_SCORE, 1);
+                 if (local.length > 0) {
+                     assign_local (entry, local[0]);
+@@ -297,7 +305,7 @@ namespace G4 {
+                 YouTubeVideo? best = null;
+                 var best_score = -1;
+                 foreach (var video in videos) {
+-                    var score = score_video (entry.title, entry.artist, entry.spotify_seconds,
++                    var score = score_video (entry.title, entry.artist, entry.original_seconds,
+                                              video.title, video.uploader, video.duration);
+                     if (score > best_score) {
+                         best_score = score;
+diff --git a/src/utils/spotify.vala b/src/utils/spotify.vala
+index 7a8ae9e..87e5ec4 100644
+--- a/src/utils/spotify.vala
++++ b/src/utils/spotify.vala
+@@ -8,39 +8,11 @@ namespace G4 {
+      * The price is that Spotify only puts the first 100 songs on that page.
+      */
+ 
+-    public errordomain SpotifyError {
+-        BAD_LINK,
+-        NOT_FOUND,
+-        FAILED
+-    }
+-
+     /** The embed page of Spotify lists this many songs at most. */
+     public const int SPOTIFY_EMBED_LIMIT = 100;
+ 
+     private const string SPOTIFY_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
+ 
+-    /** One song of a Spotify playlist. */
+-    public class SpotifyTrack : Object {
+-        public string title = "";
+-        public string artist = "";   // all artists, as Spotify shows them: "A, B"
+-        public int duration = 0;     // in seconds, 0 if not known
+-    }
+-
+-    /** A playlist or an album of Spotify. */
+-    public class SpotifyList : Object {
+-        public string kind = "playlist";
+-        public string id = "";
+-        public string name = "";
+-        public GenericArray<SpotifyTrack> tracks = new GenericArray<SpotifyTrack> ();
+-
+-        /** Spotify stopped at its limit, so the real list may be longer. */
+-        public bool maybe_truncated {
+-            get {
+-                return tracks.length >= SPOTIFY_EMBED_LIMIT;
+-            }
+-        }
+-    }
+-
+     private bool is_spotify_id (string id) {
+         if (id.length < 10 || id.length > 40)
+             return false;
+@@ -155,28 +127,30 @@ namespace G4 {
+      * Reads the embed page: its data is a JSON text in a script element (`__NEXT_DATA__`). The place of the song
+      * list inside of it has moved before, so it is searched for instead of followed along a fixed path.
+      */
+-    public SpotifyList parse_spotify_embed (string html, string kind = "playlist", string id = "") throws Error {
++    public ImportList parse_spotify_embed (string html, string kind = "playlist", string id = "") throws Error {
+         var marker = html.index_of ("id=\"__NEXT_DATA__\"");
+         if (marker < 0)
+-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
++            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
+         var start = html.index_of_char ('>', marker);
+         var end = start < 0 ? -1 : html.index_of ("</script>", start);
+         if (start < 0 || end < 0)
+-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
++            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
+ 
+         var parser = new Json.Parser ();
+         try {
+             parser.load_from_data (html.substring (start + 1, end - start - 1));
+         } catch (Error e) {
+-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
++            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
+         }
+         var root = parser.get_root ();
+         unowned Json.Object? found_entity = root != null ? find_track_list_owner ((!) root) : null;
+         if (found_entity == null)
+-            throw new SpotifyError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
++            throw new ImportError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
+         unowned var entity = (!) found_entity;
+ 
+-        var list = new SpotifyList ();
++        var list = new ImportList ();
++        list.source = ImportSource.SPOTIFY;
++        list.limit = SPOTIFY_EMBED_LIMIT;
+         list.kind = kind;
+         list.id = id;
+         list.name = entity.get_string_member_with_default ("name", "").strip ();
+@@ -185,7 +159,7 @@ namespace G4 {
+ 
+         var maybe_items = entity.get_array_member ("trackList");
+         if (maybe_items == null)
+-            throw new SpotifyError.NOT_FOUND (_("There are no songs in this list"));
++            throw new ImportError.NOT_FOUND (_("There are no songs in this list"));
+         unowned var items = (!) maybe_items;
+         for (var i = 0; i < items.get_length (); i++) {
+             var node = items.get_element (i);
+@@ -197,7 +171,7 @@ namespace G4 {
+             if (title.length == 0 || uri.has_prefix ("spotify:episode:"))
+                 continue;
+ 
+-            var track = new SpotifyTrack ();
++            var track = new ImportTrack ();
+             track.title = title;
+             track.artist = clean_artists (item.get_string_member_with_default ("subtitle", ""));
+             var millis = item.get_int_member_with_default ("duration", 0);
+@@ -205,12 +179,12 @@ namespace G4 {
+             list.tracks.add (track);
+         }
+         if (list.tracks.length == 0)
+-            throw new SpotifyError.NOT_FOUND (_("There are no songs in this list"));
++            throw new ImportError.NOT_FOUND (_("There are no songs in this list"));
+         return list;
+     }
+ 
+     /** Downloads the embed page of a playlist or album and reads the songs from it. */
+-    public async SpotifyList fetch_spotify_list_async (string kind, string id, Cancellable? cancellable = null) throws Error {
++    public async ImportList fetch_spotify_list_async (string kind, string id, Cancellable? cancellable = null) throws Error {
+         var session = new Soup.Session ();
+         session.timeout = 20;
+         session.user_agent = SPOTIFY_USER_AGENT;
+@@ -223,14 +197,14 @@ namespace G4 {
+         } catch (Error e) {
+             if (e is IOError.CANCELLED)
+                 throw e;
+-            throw new SpotifyError.FAILED (_("Can't reach Spotify: %s").printf (e.message));
++            throw new ImportError.FAILED (_("Can't reach Spotify: %s").printf (e.message));
+         }
+ 
+         var status = message.status_code;
+         if (status == 404 || status == 403)
+-            throw new SpotifyError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
++            throw new ImportError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
+         if (status != 200)
+-            throw new SpotifyError.FAILED (_("Spotify answered with an error (%u)").printf (status));
++            throw new ImportError.FAILED (_("Spotify answered with an error (%u)").printf (status));
+ 
+         unowned var data = bytes.get_data ();
+         var text = new StringBuilder.sized (data.length);
+diff --git a/src/utils/youtube.vala b/src/utils/youtube.vala
+index 822bdf9..975290f 100644
+--- a/src/utils/youtube.vala
++++ b/src/utils/youtube.vala
+@@ -191,6 +191,46 @@ namespace G4 {
+         return videos;
+     }
+ 
++    /** A playlist of YouTube: the videos that can be played (private and deleted ones are left out). */
++    public class YouTubePlaylist : Object {
++        public string name = "";
++        public GenericArray<YouTubeVideo> videos = new GenericArray<YouTubeVideo> ();
++    }
++
++    /** Reads at most this many videos of a playlist. */
++    public const int YOUTUBE_PLAYLIST_LIMIT = 200;
++
++    /** Lists the videos of a public or unlisted playlist (no download, no search). */
++    public async YouTubePlaylist youtube_playlist_async (string playlist_id, Cancellable? cancellable = null,
++                                                         int limit = YOUTUBE_PLAYLIST_LIMIT) throws Error {
++        var result = yield run_yt_dlp_async ({
++            "--flat-playlist", "--no-warnings", "--socket-timeout", "15", "--playlist-end", limit.to_string (),
++            "--print", string.joinv (FIELD_SEPARATOR, {
++                "%(id)s", "%(title)s", "%(channel,uploader)s", "%(view_count)s", "%(duration)s", "%(url)s",
++                "%(playlist_title)s"
++            }),
++            "https://www.youtube.com/playlist?list=" + playlist_id
++        }, cancellable);
++
++        var playlist = new YouTubePlaylist ();
++        playlist.videos = parse_youtube_search (result.output);
++        if (playlist.videos.length == 0 && result.status != 0)
++            throw new YouTubeError.FAILED (short_error (result.errors));
++
++        //  the last field of every line is the name of the playlist
++        foreach (unowned var line in result.output.split ("\n")) {
++            var fields = line.split (FIELD_SEPARATOR);
++            if (fields.length >= 7) {
++                var name = fields[6].strip ();
++                if (name.length > 0 && strcmp (name, "NA") != 0) {
++                    playlist.name = name;
++                    break;
++                }
++            }
++        }
++        return playlist;
++    }
++
+     /** Looks up the address of the audio stream of a video and remembers it for a while. */
+     public class YouTubeResolver : Object {
+         private class Entry {

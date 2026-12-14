@@ -48,6 +48,7 @@ sources = [
   'utils/tag-cache.vala',
   'utils/thumbnailer.vala',
   'utils/youtube.vala',
+  'utils/import-source.vala',
   'utils/spotify.vala',
   'utils/import-match.vala',
   'utils/playlist-import.vala',

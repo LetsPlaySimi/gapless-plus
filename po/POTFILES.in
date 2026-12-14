@@ -18,6 +18,7 @@ src/utils/playlist-share.vala
 src/ui/preferences.vala
 src/ui/discover-panel.vala
 src/ui/import-dialog.vala
+src/utils/import-source.vala
 src/utils/spotify.vala
 src/utils/import-match.vala
 src/utils/playlist-import.vala

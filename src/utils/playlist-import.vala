@@ -18,11 +18,11 @@ namespace G4 {
 
     /** One song of the Spotify playlist, and where its audio comes from. */
     public class ImportEntry : Object {
-        public string spotify_title = "";
-        public string spotify_artist = "";
-        public int spotify_seconds = 0;
+        public string original_title = "";
+        public string original_artist = "";
+        public int original_seconds = 0;
 
-        /** Title and artist as they are saved: what Spotify says, unless the user changed it. */
+        /** Title and artist as they are saved: what the service says, unless the user changed it. */
         public string title = "";
         public string artist = "";
 
@@ -41,10 +41,13 @@ namespace G4 {
 
         public signal void changed ();
 
-        public ImportEntry (SpotifyTrack track) {
-            spotify_title = title = track.title;
-            spotify_artist = artist = track.artist;
-            spotify_seconds = track.duration;
+        public ImportEntry (ImportTrack track) {
+            original_title = title = track.title;
+            original_artist = artist = track.artist;
+            original_seconds = track.duration;
+            //  a song that is a video already needs no search
+            if (track.video != null)
+                set_youtube ((!) track.video, 100);
         }
 
         /** What to search for: the first artist and the title. */
@@ -105,7 +108,7 @@ namespace G4 {
         }
 
         public void set_title_and_artist (string new_title, string new_artist) {
-            title = new_title.length > 0 ? new_title : spotify_title;
+            title = new_title.length > 0 ? new_title : original_title;
             artist = new_artist;
             changed ();
         }
@@ -231,6 +234,11 @@ namespace G4 {
 
             //  the library first: that is quick and needs no download
             foreach (var entry in entries) {
+                if (entry.kind != ImportSourceKind.SEARCHING) {
+                    //  matched before (a video of a YouTube playlist)
+                    _done++;
+                    continue;
+                }
                 var local = _index.find (entry.title, entry.artist, MATCH_LOCAL_SCORE, 1);
                 if (local.length > 0) {
                     assign_local (entry, local[0]);
@@ -297,7 +305,7 @@ namespace G4 {
                 YouTubeVideo? best = null;
                 var best_score = -1;
                 foreach (var video in videos) {
-                    var score = score_video (entry.title, entry.artist, entry.spotify_seconds,
+                    var score = score_video (entry.title, entry.artist, entry.original_seconds,
                                              video.title, video.uploader, video.duration);
                     if (score > best_score) {
                         best_score = score;

@@ -191,6 +191,46 @@ namespace G4 {
         return videos;
     }
 
+    /** A playlist of YouTube: the videos that can be played (private and deleted ones are left out). */
+    public class YouTubePlaylist : Object {
+        public string name = "";
+        public GenericArray<YouTubeVideo> videos = new GenericArray<YouTubeVideo> ();
+    }
+
+    /** Reads at most this many videos of a playlist. */
+    public const int YOUTUBE_PLAYLIST_LIMIT = 200;
+
+    /** Lists the videos of a public or unlisted playlist (no download, no search). */
+    public async YouTubePlaylist youtube_playlist_async (string playlist_id, Cancellable? cancellable = null,
+                                                         int limit = YOUTUBE_PLAYLIST_LIMIT) throws Error {
+        var result = yield run_yt_dlp_async ({
+            "--flat-playlist", "--no-warnings", "--socket-timeout", "15", "--playlist-end", limit.to_string (),
+            "--print", string.joinv (FIELD_SEPARATOR, {
+                "%(id)s", "%(title)s", "%(channel,uploader)s", "%(view_count)s", "%(duration)s", "%(url)s",
+                "%(playlist_title)s"
+            }),
+            "https://www.youtube.com/playlist?list=" + playlist_id
+        }, cancellable);
+
+        var playlist = new YouTubePlaylist ();
+        playlist.videos = parse_youtube_search (result.output);
+        if (playlist.videos.length == 0 && result.status != 0)
+            throw new YouTubeError.FAILED (short_error (result.errors));
+
+        //  the last field of every line is the name of the playlist
+        foreach (unowned var line in result.output.split ("\n")) {
+            var fields = line.split (FIELD_SEPARATOR);
+            if (fields.length >= 7) {
+                var name = fields[6].strip ();
+                if (name.length > 0 && strcmp (name, "NA") != 0) {
+                    playlist.name = name;
+                    break;
+                }
+            }
+        }
+        return playlist;
+    }
+
     /** Looks up the address of the audio stream of a video and remembers it for a while. */
     public class YouTubeResolver : Object {
         private class Entry {

@@ -1,8 +1,8 @@
 namespace G4 {
 
     /**
-     * The windows of "Import from Spotify":
-     *  1. SpotifyLinkDialog: the link is typed or pasted, the song list is read from Spotify
+     * The windows of "Import Playlist" (Spotify, YouTube):
+     *  1. ImportLinkDialog: the link is typed or pasted, the song list is read from the service
      *  2. ImportReviewDialog: the proposed playlist. Every song can be listened to, its title and artist
      *     changed, and its source switched (another video or a file). Then the playlist is created.
      *  3. ImportSourceDialog: the choice of another source for one song
@@ -10,13 +10,13 @@ namespace G4 {
 
     private bool _import_open = false;
 
-    /** Starts the import: ask for the link, then show the proposed playlist. */
-    public async void start_spotify_import (Application app) {
+    /** Starts the import from a service: ask for the link, then show the proposed playlist. */
+    public async void start_import (Application app, ImportSource source) {
         if (_import_open)
             return;
         _import_open = true;
         var parent = (Gtk.Window?) Window.get_default ();
-        var link_dialog = new SpotifyLinkDialog ();
+        var link_dialog = new ImportLinkDialog (source);
         var list = yield link_dialog.ask (parent);
         if (list != null) {
             var review = new ImportReviewDialog (app, (!) list);
@@ -132,23 +132,26 @@ namespace G4 {
     }
 
     /**
-     * Asks for the link of a Spotify playlist. Stays open while the song list is read from Spotify,
-     * so that a mistake can be corrected right away.
+     * Asks for the link of a playlist. Stays open while the song list is read from the service,
+     * so that a mistake can be corrected right away. `source` is what the user chose in the menu: it
+     * decides the texts, but a link of another service that can be imported is taken as well.
      */
-    public class SpotifyLinkDialog : ImportDialogBase {
+    public class ImportLinkDialog : ImportDialogBase {
+        private ImportSource _source;
         private Gtk.Entry _entry = new Gtk.Entry ();
         private Gtk.Button _import_btn = new Gtk.Button.with_label (_("Import"));
         private Gtk.Spinner _spinner = new Gtk.Spinner ();
         private Gtk.Label _status = new Gtk.Label ("");
         private Cancellable? _cancel = null;
         private SourceFunc? _callback = null;
-        private SpotifyList? _result = null;
+        private ImportList? _result = null;
 
-        public SpotifyLinkDialog () {
+        public ImportLinkDialog (ImportSource source) {
+            _source = source;
             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             this.child = content;
 
-            var header = create_header (_("Import from Spotify"));
+            var header = create_header (_("Import from %s").printf (source.title ()));
             var cancel_btn = new Gtk.Button.with_label (_("Cancel"));
             cancel_btn.clicked.connect (() => close ());
             header.pack_start (cancel_btn);
@@ -162,12 +165,15 @@ namespace G4 {
             body.margin_top = 12;
             body.margin_bottom = 18;
 
-            var intro = new Gtk.Label (_("Paste the link of a public Spotify playlist. For each song, a match is looked for in your library and on YouTube, and you can check the result before anything is downloaded."));
+            var intro = new Gtk.Label (source == ImportSource.YOUTUBE
+                ? _("Paste the link of a public or unlisted YouTube (or YouTube Music) playlist. Its videos become the songs. You can listen to each one, correct its title and artist, or choose another version, before anything is downloaded.")
+                : _("Paste the link of a public Spotify playlist. For each song, a match is looked for in your library and on YouTube, and you can check the result before anything is downloaded."));
             intro.wrap = true;
             intro.xalign = 0;
             body.append (intro);
 
-            _entry.placeholder_text = "https://open.spotify.com/playlist/…";
+            _entry.placeholder_text = source == ImportSource.YOUTUBE
+                ? "https://www.youtube.com/playlist?list=…" : "https://open.spotify.com/playlist/…";
             _entry.activates_default = false;
             _entry.activate.connect (on_import);
             _entry.changed.connect (() => _status.label = "");
@@ -182,7 +188,9 @@ namespace G4 {
             body.append (status_box);
 
             if (!youtube_available ()) {
-                var warning = new Gtk.Label (_("yt-dlp is not installed. Without it, songs can only be matched with files that you already have."));
+                var warning = new Gtk.Label (source == ImportSource.YOUTUBE
+                    ? _("yt-dlp is not installed. It is needed to read a YouTube playlist.")
+                    : _("yt-dlp is not installed. Without it, songs can only be matched with files that you already have."));
                 warning.wrap = true;
                 warning.xalign = 0;
                 warning.add_css_class ("warning");
@@ -193,7 +201,7 @@ namespace G4 {
             closed.connect (on_closed);
         }
 
-        public async SpotifyList? ask (Gtk.Window? parent) {
+        public async ImportList? ask (Gtk.Window? parent) {
             _callback = ask.callback;
             show_sized (parent, 520, -1);
             _entry.grab_focus ();
@@ -202,7 +210,7 @@ namespace G4 {
             return _result;
         }
 
-        /** A Spotify link that was just copied is filled in. */
+        /** A link of a playlist that was just copied is filled in. */
         private void fill_from_clipboard () {
             var clipboard = Gdk.Display.get_default ()?.get_clipboard ();
             if (clipboard == null)
@@ -211,8 +219,7 @@ namespace G4 {
             board.read_text_async.begin (null, (obj, res) => {
                 try {
                     var text = board.read_text_async.end (res);
-                    string kind, id;
-                    if (text != null && _entry.text.length == 0 && parse_spotify_link ((!) text, out kind, out id))
+                    if (text != null && _entry.text.length == 0 && detect_import_source ((!) text) != null)
                         _entry.text = ((!) text).strip ();
                 } catch (Error e) {
                 }
@@ -236,23 +243,21 @@ namespace G4 {
                 return;
             _status.remove_css_class ("error");
             var text = _entry.text.strip ();
-            string kind, id;
-            if (!parse_spotify_link (text, out kind, out id)) {
-                show_error (text.length > 0 && is_other_spotify_link (text)
-                    ? _("Only the links of playlists (and albums) can be imported, not of a single song or an artist.")
-                    : _("This is not the link of a Spotify playlist. It looks like https://open.spotify.com/playlist/…"));
+            var found = detect_import_source (text);
+            if (found == null) {
+                show_error (describe_bad_link (text, _source));
                 return;
             }
-            fetch.begin (kind, id, (obj, res) => fetch.end (res));
+            fetch.begin (text, (!) found, (obj, res) => fetch.end (res));
         }
 
-        private async void fetch (string kind, string id) {
+        private async void fetch (string link, ImportSource found) {
             var cancel = new Cancellable ();
             _cancel = cancel;
             set_busy (true);
-            _status.label = _("Reading the playlist from Spotify…");
+            _status.label = _("Reading the playlist from %s…").printf (found.title ());
             try {
-                _result = yield fetch_spotify_list_async (kind, id, cancel);
+                _result = yield fetch_import_list_async (link, cancel);
             } catch (Error e) {
                 if (!cancel.is_cancelled ()) {
                     _cancel = null;
@@ -613,7 +618,7 @@ namespace G4 {
                 return;
             _stack.visible_child_name = "loading";
 
-            //  the library: with what Spotify says as long as the search text was not changed
+            //  the library: with what the service says as long as the search text was not changed
             var automatic = query == _entry.search_query;
             var local = _index.find (automatic ? _entry.title : query, automatic ? _entry.artist : "", 25, 8);
             foreach (var match in local) {
@@ -666,7 +671,7 @@ namespace G4 {
             var row = new SourceRow (_preview, PreviewPlayer.video_key (video), video.title, subtitle, current,
                                      () => _preview.toggle_video (video));
             row.use_clicked.connect (() => {
-                var score = score_video (_entry.title, _entry.artist, _entry.spotify_seconds,
+                var score = score_video (_entry.title, _entry.artist, _entry.original_seconds,
                                          video.title, video.uploader, video.duration);
                 _entry.set_youtube (video, score);
                 _changed = true;
@@ -691,7 +696,7 @@ namespace G4 {
      */
     public class ImportReviewDialog : ImportDialogBase {
         private Application _app;
-        private SpotifyList _list;
+        private ImportList _list;
         private GenericArray<ImportEntry> _entries = new GenericArray<ImportEntry> ();
         private PreviewPlayer _preview;
         private LocalIndex? _index = null;
@@ -725,7 +730,7 @@ namespace G4 {
         private GenericArray<string> _notes = new GenericArray<string> ();
         private string? _playlist_uri = null;
 
-        public ImportReviewDialog (Application app, SpotifyList list) {
+        public ImportReviewDialog (Application app, ImportList list) {
             _app = app;
             _list = list;
             _preview = new PreviewPlayer (app);
@@ -737,7 +742,7 @@ namespace G4 {
             var content = new Gtk.Box (Gtk.Orientation.VERTICAL, 0);
             this.child = content;
 
-            var header = create_header (_("Import from Spotify"));
+            var header = create_header (_("Import from %s").printf (list.source.title ()));
             _cancel_btn.clicked.connect (() => close ());
             header.pack_start (_cancel_btn);
             _create_btn.add_css_class ("suggested-action");
@@ -766,16 +771,13 @@ namespace G4 {
             name_label.add_css_class ("dim-label");
             name_box.append (name_label);
             _name_entry.hexpand = true;
-            _name_entry.text = _list.name.length > 0 ? _list.name : _("Spotify Playlist");
+            _name_entry.text = _list.name.length > 0 ? _list.name : _list.source.default_name ();
             _name_entry.changed.connect (update_summary);
             name_box.append (_name_entry);
             page.append (name_box);
 
             if (_list.maybe_truncated) {
-                var note = new Gtk.Label (ngettext (
-                    "Spotify only gives out the first %d song of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
-                    "Spotify only gives out the first %d songs of a playlist to apps that are not logged in. If the playlist is longer, the rest is not in this list.",
-                    SPOTIFY_EMBED_LIMIT).printf (SPOTIFY_EMBED_LIMIT));
+                var note = new Gtk.Label (_list.truncation_note);
                 note.wrap = true;
                 note.xalign = 0;
                 note.margin_start = note.margin_end = 14;

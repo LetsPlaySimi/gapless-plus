@@ -107,10 +107,17 @@
       </item>
     </section>
     <section>
-      <item>
-        <attribute name="label" translatable="yes">_Import Playlist from Spotify…</attribute>
-        <attribute name="action">win.import-spotify</attribute>
-      </item>
+      <submenu>
+        <attribute name="label" translatable="yes">_Import Playlist</attribute>
+        <item>
+          <attribute name="label" translatable="yes">From _Spotify…</attribute>
+          <attribute name="action">win.import-spotify</attribute>
+        </item>
+        <item>
+          <attribute name="label" translatable="yes">From _YouTube…</attribute>
+          <attribute name="action">win.import-youtube</attribute>
+        </item>
+      </submenu>
     </section>
     <section>
       <item>

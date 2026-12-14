@@ -118,6 +118,105 @@ namespace G4 {
         return string.joinv ("", words.data);
     }
 
+    /** Words in brackets that only advertise the video: "(Official Video)", "[Lyrics]", "(HD)". */
+    private const string[] ADVERT_WORDS = {
+        "official", "video", "audio", "lyrics", "lyric", "visualizer", "visualiser", "hd", "hq", "4k", "mv",
+        "music", "videoclip", "clip", "explicit", "version"
+    };
+
+    /** Words that can stand next to the advert words: "(Official Video Remastered 2011)". */
+    private const string[] FILLER_WORDS = {
+        "remastered", "remaster", "full", "new", "the", "with", "and", "of", "a", "on", "youtube", "in"
+    };
+
+    /** A bracket group that has nothing but this kind of words (and maybe a year), and at least one advert word. */
+    private bool is_advert_group (string inner) {
+        var words = text_words (inner);
+        var advert = false;
+        for (var i = 0; i < words.length; i++) {
+            var word = words[i];
+            if (word_in (word, ADVERT_WORDS))
+                advert = true;
+            else if (!word_in (word, FILLER_WORDS) && !(word.length == 4 && int.parse (word) > 0))
+                return false;
+        }
+        return advert;
+    }
+
+    private bool word_in (string word, string[] list) {
+        foreach (var item in list) {
+            if (item == word)
+                return true;
+        }
+        return false;
+    }
+
+    /** The text without the groups in (...) and [...] that only advertise: "Halo (Official Video)" is "Halo". */
+    private string remove_adverts (string text) {
+        var sb = new StringBuilder ();
+        var i = 0;
+        unichar c;
+        while (text.get_next_char (ref i, out c)) {
+            if (c == '(' || c == '[') {
+                var close = c == '(' ? ')' : ']';
+                var end = text.index_of_char (close, i);
+                if (end > 0 && is_advert_group (text.substring (i, end - i))) {
+                    i = end + 1;
+                    continue;
+                }
+            }
+            sb.append_unichar (c);
+        }
+        //  "Song | Official Video" and "Song // Lyrics"
+        var result = sb.str.strip ();
+        foreach (var separator in new string[] { " | ", " // " }) {
+            var pos = result.index_of (separator);
+            if (pos > 0 && is_advert_group (result.substring (pos + separator.length)))
+                result = result.substring (0, pos).strip ();
+        }
+        return result;
+    }
+
+    /**
+     * Guesses the title and the artist of a song from the title and the channel of its video:
+     *   "The Weeknd - Blinding Lights (Official Audio)" on any channel -> Blinding Lights, The Weeknd
+     *   "Blinding Lights" on "The Weeknd - Topic"                      -> Blinding Lights, The Weeknd
+     *   "Hey Jude" on "The Beatles"                                    -> Hey Jude, The Beatles
+     * It is only a guess. The user can correct it in the review window.
+     */
+    public void guess_song_info (string video_title, string uploader, out string title, out string artist) {
+        var channel = uploader.strip ();
+        var from_topic = channel.has_suffix (" - Topic");
+        if (from_topic)
+            channel = channel.substring (0, channel.length - " - Topic".length).strip ();
+        else if (channel.length > 4 && channel.has_suffix ("VEVO"))
+            channel = channel.substring (0, channel.length - 4).strip ();
+
+        var text = remove_adverts (video_title);
+        title = text;
+        artist = channel;
+
+        if (!from_topic) {
+            //  "Artist - Title". Not if the part after the dash only names an edition ("Song - 2011 Remaster").
+            foreach (var dash in new string[] { " - ", " – ", " — " }) {
+                var pos = text.index_of (dash);
+                if (pos <= 0)
+                    continue;
+                var left = text.substring (0, pos).strip ();
+                var right = text.substring (pos + dash.length).strip ();
+                var right_words = text_words (right);
+                if (left.length == 0 || right.length == 0 || contains_any_word (right_words, EDITION_WORDS)
+                    || has_year (right_words))
+                    break;
+                artist = left;
+                title = right;
+                break;
+            }
+        }
+        if (title.length == 0)
+            title = video_title.strip ();
+    }
+
     /** How much of `wanted` is in `have`: 0.0 to 1.0. */
     private double word_share (GenericArray<string> wanted, GenericArray<string> have) {
         if (wanted.length == 0)

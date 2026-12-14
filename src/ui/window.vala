@@ -45,6 +45,7 @@ namespace G4 {
                 { ACTION_DISCORD, show_discord_settings },
                 { ACTION_SERVER, show_server_settings },
                 { ACTION_IMPORT_SPOTIFY, import_spotify },
+                { ACTION_IMPORT_YOUTUBE, import_youtube },
             };
             add_action_entries (action_entries, this);
 
@@ -346,7 +347,11 @@ namespace G4 {
         }
 
         private void import_spotify () {
-            start_spotify_import.begin ((Application) application, (obj, res) => start_spotify_import.end (res));
+            start_import.begin ((Application) application, ImportSource.SPOTIFY, (obj, res) => start_import.end (res));
+        }
+
+        private void import_youtube () {
+            start_import.begin ((Application) application, ImportSource.YOUTUBE, (obj, res) => start_import.end (res));
         }
 
         private void show_server_settings () {

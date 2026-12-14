@@ -8,38 +8,10 @@ namespace G4 {
      * The price is that Spotify only puts the first 100 songs on that page.
      */
 
-    public errordomain SpotifyError {
-        BAD_LINK,
-        NOT_FOUND,
-        FAILED
-    }
-
     /** The embed page of Spotify lists this many songs at most. */
     public const int SPOTIFY_EMBED_LIMIT = 100;
 
     private const string SPOTIFY_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
-
-    /** One song of a Spotify playlist. */
-    public class SpotifyTrack : Object {
-        public string title = "";
-        public string artist = "";   // all artists, as Spotify shows them: "A, B"
-        public int duration = 0;     // in seconds, 0 if not known
-    }
-
-    /** A playlist or an album of Spotify. */
-    public class SpotifyList : Object {
-        public string kind = "playlist";
-        public string id = "";
-        public string name = "";
-        public GenericArray<SpotifyTrack> tracks = new GenericArray<SpotifyTrack> ();
-
-        /** Spotify stopped at its limit, so the real list may be longer. */
-        public bool maybe_truncated {
-            get {
-                return tracks.length >= SPOTIFY_EMBED_LIMIT;
-            }
-        }
-    }
 
     private bool is_spotify_id (string id) {
         if (id.length < 10 || id.length > 40)
@@ -155,28 +127,30 @@ namespace G4 {
      * Reads the embed page: its data is a JSON text in a script element (`__NEXT_DATA__`). The place of the song
      * list inside of it has moved before, so it is searched for instead of followed along a fixed path.
      */
-    public SpotifyList parse_spotify_embed (string html, string kind = "playlist", string id = "") throws Error {
+    public ImportList parse_spotify_embed (string html, string kind = "playlist", string id = "") throws Error {
         var marker = html.index_of ("id=\"__NEXT_DATA__\"");
         if (marker < 0)
-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
+            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
         var start = html.index_of_char ('>', marker);
         var end = start < 0 ? -1 : html.index_of ("</script>", start);
         if (start < 0 || end < 0)
-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
+            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
 
         var parser = new Json.Parser ();
         try {
             parser.load_from_data (html.substring (start + 1, end - start - 1));
         } catch (Error e) {
-            throw new SpotifyError.FAILED (_("Spotify answered with a page that is not understood"));
+            throw new ImportError.FAILED (_("Spotify answered with a page that is not understood"));
         }
         var root = parser.get_root ();
         unowned Json.Object? found_entity = root != null ? find_track_list_owner ((!) root) : null;
         if (found_entity == null)
-            throw new SpotifyError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
+            throw new ImportError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
         unowned var entity = (!) found_entity;
 
-        var list = new SpotifyList ();
+        var list = new ImportList ();
+        list.source = ImportSource.SPOTIFY;
+        list.limit = SPOTIFY_EMBED_LIMIT;
         list.kind = kind;
         list.id = id;
         list.name = entity.get_string_member_with_default ("name", "").strip ();
@@ -185,7 +159,7 @@ namespace G4 {
 
         var maybe_items = entity.get_array_member ("trackList");
         if (maybe_items == null)
-            throw new SpotifyError.NOT_FOUND (_("There are no songs in this list"));
+            throw new ImportError.NOT_FOUND (_("There are no songs in this list"));
         unowned var items = (!) maybe_items;
         for (var i = 0; i < items.get_length (); i++) {
             var node = items.get_element (i);
@@ -197,7 +171,7 @@ namespace G4 {
             if (title.length == 0 || uri.has_prefix ("spotify:episode:"))
                 continue;
 
-            var track = new SpotifyTrack ();
+            var track = new ImportTrack ();
             track.title = title;
             track.artist = clean_artists (item.get_string_member_with_default ("subtitle", ""));
             var millis = item.get_int_member_with_default ("duration", 0);
@@ -205,12 +179,12 @@ namespace G4 {
             list.tracks.add (track);
         }
         if (list.tracks.length == 0)
-            throw new SpotifyError.NOT_FOUND (_("There are no songs in this list"));
+            throw new ImportError.NOT_FOUND (_("There are no songs in this list"));
         return list;
     }
 
     /** Downloads the embed page of a playlist or album and reads the songs from it. */
-    public async SpotifyList fetch_spotify_list_async (string kind, string id, Cancellable? cancellable = null) throws Error {
+    public async ImportList fetch_spotify_list_async (string kind, string id, Cancellable? cancellable = null) throws Error {
         var session = new Soup.Session ();
         session.timeout = 20;
         session.user_agent = SPOTIFY_USER_AGENT;
@@ -223,14 +197,14 @@ namespace G4 {
         } catch (Error e) {
             if (e is IOError.CANCELLED)
                 throw e;
-            throw new SpotifyError.FAILED (_("Can't reach Spotify: %s").printf (e.message));
+            throw new ImportError.FAILED (_("Can't reach Spotify: %s").printf (e.message));
         }
 
         var status = message.status_code;
         if (status == 404 || status == 403)
-            throw new SpotifyError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
+            throw new ImportError.NOT_FOUND (_("This list is private, does not exist, or is made by Spotify for you alone"));
         if (status != 200)
-            throw new SpotifyError.FAILED (_("Spotify answered with an error (%u)").printf (status));
+            throw new ImportError.FAILED (_("Spotify answered with an error (%u)").printf (status));
 
         unowned var data = bytes.get_data ();
         var text = new StringBuilder.sized (data.length);

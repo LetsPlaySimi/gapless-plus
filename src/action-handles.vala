@@ -35,6 +35,7 @@ namespace G4 {
     public const string ACTION_DISCORD = "discord-settings";
     public const string ACTION_SERVER = "server-settings";
     public const string ACTION_IMPORT_SPOTIFY = "import-spotify";
+    public const string ACTION_IMPORT_YOUTUBE = "import-youtube";
 
     struct ActionShortKey {
         public unowned string name;
